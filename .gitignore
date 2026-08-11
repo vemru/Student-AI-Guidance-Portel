@@ -1,2 +1,11 @@
-fastapi-env/
+# Python cache
 __pycache__/
+*.py[cod]
+
+# Virtual environments
+fastapi-env/
+venv/
+
+# Environment variables
+.env
+.env.*
