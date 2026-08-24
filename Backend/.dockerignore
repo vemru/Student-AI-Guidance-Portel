@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+fastapi-env/
+venv/
+.git/
+.env
+*.pyc
+.pytest_cache/
