@@ -1,0 +1,65 @@
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, func, ForeignKey, Table
+from sqlalchemy.orm import relationship
+from app.db.database import Base
+
+
+class Scholarship(Base):
+    __tablename__ = "scholarships"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    provider = Column(String(255), nullable=True)       # e.g., NSP, Govt of Gujarat, Corporate CSR
+    description = Column(Text, nullable=True)
+
+    # Eligibility Criteria (Filter Fields)
+    state = Column(String(100), default="All India")    # Domicile state requirement
+    education_level = Column(String(100), nullable=False)  # e.g., Diploma, UG, PG, Class 11-12
+    min_marks_percent = Column(Float, default=0.0)      # Minimum academic % required
+    max_family_income = Column(Integer, nullable=True)  # Annual family income limit in INR
+    category = Column(String(100), default="All")       # SC, ST, OBC, General, EWS, Minority, All
+    pwd_only = Column(Boolean, default=False)           # Disability requirement flag
+
+    # Actionable Details
+    amount = Column(String(100), nullable=True)         # e.g., "₹50,000 / year" or "Full Tuition"
+    deadline = Column(String(50), nullable=True)        # Closing date
+    apply_link = Column(String(500), nullable=True)     # Official portal URL
+    is_active = Column(Boolean, default=True)           # Quick toggle flag
+    college_id = Column(Integer, ForeignKey("colleges.id"), nullable=True)
+
+    college = relationship("College", back_populates="scholarships")
+
+
+class College(Base):
+    __tablename__ = "colleges"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    state = Column(String(100), nullable=False)
+    city = Column(String(100), nullable=False)
+    courses_offered = Column(String(255), nullable=True)  # e.g., Diploma, BE/B.Tech, B.Sc
+    is_recognized = Column(Boolean, default=True)         # UGC / AICTE recognition flag
+    website = Column(String(255), nullable=True)
+
+    scholarships = relationship("Scholarship", back_populates="college")
+
+
+user_scholarships = Table(
+    "user_scholarships",
+    Base.metadata,
+    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
+    Column("scholarship_id", Integer, ForeignKey("scholarships.id"), primary_key=True)
+)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    full_name = Column(String(255), nullable=True)
+    is_active = Column(Boolean, default=True)
+    is_superuser = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    saved_scholarships = relationship("Scholarship", secondary=user_scholarships, backref="saved_by_users")
