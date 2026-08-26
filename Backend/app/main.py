@@ -1,10 +1,10 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import auth, colleges, scholarships, users
+from app.api.routers import auth, users, scholarships, colleges, recommendations, external
 from app.core.config import settings
 from app.core.middleware import RequestLoggingMiddleware, SecurityHeadersMiddleware
 from app.db.database import engine
@@ -33,6 +33,8 @@ app.add_middleware(
 
 app.include_router(scholarships.router)
 app.include_router(colleges.router)
+app.include_router(recommendations.router)
+app.include_router(external.router)
 app.include_router(auth.router)
 app.include_router(users.router)
 
@@ -45,8 +47,12 @@ def read_root():
 @app.get("/db-check")
 def test_db_connection():
     try:
-        connection = engine.connect()
-        connection.close()
+        with engine.connect():
+            pass
         return {"status": "db connection successful"}
-    except Exception as e:  # noqa: BLE001
-        return {"status": "db connection failed", "error": str(e)}
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("Database connection check failed")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection unavailable",
+        ) from None

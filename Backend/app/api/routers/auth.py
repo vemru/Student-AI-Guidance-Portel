@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -25,7 +26,12 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         hashed_password=security.hash_password(payload.password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # The pre-check above handles the usual case; this handles concurrent requests.
+        raise HTTPException(status_code=400, detail="Email already registered") from None
     db.refresh(user)
     return user
 
@@ -44,6 +50,12 @@ def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Inactive user",
         )
 
     access_token = security.create_access_token(subject=str(user.id))
