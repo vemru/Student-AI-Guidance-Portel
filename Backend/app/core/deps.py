@@ -32,13 +32,17 @@ def get_current_user(
     try:
         payload = security.decode_token(token)
         user_id = payload.get("sub")
-        if user_id is None:
+        if not isinstance(user_id, str):
             raise credentials_exception
     except jwt.PyJWTError:
-        raise credentials_exception
+        raise credentials_exception from None
 
-    user = db.query(models.User).filter(models.User.id == int(user_id)).first()
-    if user is None:
+    try:
+        user = db.get(models.User, int(user_id))
+    except (TypeError, ValueError):
+        raise credentials_exception from None
+
+    if user is None or not user.is_active:
         raise credentials_exception
     return user
 

@@ -10,6 +10,11 @@ bcrypt
 email-validator
 python-multipart
 
+# AI Guidance (Google Gemini)
+google-genai
+
 # Testing
 pytest
-httpx2
+httpx
+openai
+python-dotenv

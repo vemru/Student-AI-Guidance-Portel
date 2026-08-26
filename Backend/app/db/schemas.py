@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 # --- SCHOLARSHIP SCHEMAS ---
@@ -19,6 +19,7 @@ class ScholarshipBase(BaseModel):
     deadline: Optional[str] = None
     apply_link: Optional[str] = None
     is_active: bool
+    college_id: Optional[int] = None
 
 
 class ScholarshipCreate(ScholarshipBase):
@@ -65,9 +66,16 @@ class CollegeListResponse(BaseModel):
 # --- AUTH / USER SCHEMAS ---
 
 class UserCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr = Field(max_length=255)
     password: str = Field(min_length=8)
     full_name: Optional[str] = None
+
+    @field_validator("password")
+    @classmethod
+    def password_fits_bcrypt(cls, password: str) -> str:
+        if len(password.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
+        return password
 
 
 class UserRead(BaseModel):

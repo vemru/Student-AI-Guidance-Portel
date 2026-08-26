@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
 
+    # --- AI Guidance (Google Gemini) ---
+    gemini_api_key: str = ""  # Set in .env; empty = template fallback
+
+    # --- Local LLM (Ollama) ---
+    ollama_base_url: str = "http://localhost:11434"  # Ollama server URL
+    ollama_model: str = "gemma3:4b"                  # Model to use (gemma3:4b, qwen3:4b, etc.)
+    ollama_enabled: bool = True                      # Set False to skip Ollama
+
     # --- CORS ---
     cors_origins: list[str] = [
         "http://localhost:3000",

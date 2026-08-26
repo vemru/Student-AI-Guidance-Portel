@@ -24,7 +24,7 @@ class Scholarship(Base):
     deadline = Column(String(50), nullable=True)        # Closing date
     apply_link = Column(String(500), nullable=True)     # Official portal URL
     is_active = Column(Boolean, default=True)           # Quick toggle flag
-    college_id = Column(Integer, ForeignKey("colleges.id"), nullable=True)
+    college_id = Column(Integer, ForeignKey("colleges.id"), nullable=True, index=True)
 
     college = relationship("College", back_populates="scholarships")
 
