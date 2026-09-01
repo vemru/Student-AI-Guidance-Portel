@@ -11,7 +11,7 @@ from app.db.models import College
 
 load_dotenv()
 
-API_URL = "https://api.collegedb.in/colleges"
+API_URL = "https://api.collegedb.in/v1/colleges"
 API_KEY = os.getenv("COLLEGEDB_API_KEY")
 
 
@@ -30,7 +30,7 @@ def fetch_and_populate_colleges() -> None:
         print(f"Unexpected error: {e}")
         sys.exit(1)
 
-    colleges_data = data if isinstance(data, list) else data.get("colleges", [])
+    colleges_data = data if isinstance(data, list) else data.get("data", [])
 
     if not colleges_data:
         print("No college data found in the API response.")
