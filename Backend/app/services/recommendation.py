@@ -1,12 +1,3 @@
-"""
-Rule-based Scholarship Recommendation Engine.
-
-Scores and ranks scholarships against a student's profile so the most
-relevant opportunities float to the top.  Every criterion contributes to
-a weighted score and produces a human-readable reason, giving the student
-clear insight into *why* a scholarship was recommended.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,23 +6,17 @@ from typing import Optional
 from app.db.models import Scholarship
 
 
-# ---------------------------------------------------------------------------
-# Student profile value-object
-# ---------------------------------------------------------------------------
+# Student profile value object
 
 @dataclass
 class StudentProfile:
-    state: str                          # e.g. "Gujarat", "Maharashtra"
-    category: str                       # SC / ST / OBC / General / EWS / Minority
-    education_level: str                # Diploma / UG / PG / Class 11-12
-    marks_percent: float = 0.0          # Latest academic percentage
-    family_income: Optional[int] = None # Annual family income in INR
-    is_pwd: bool = False                # Person with Disability flag
+    state: str
+    category: str
+    education_level: str
+    marks_percent: float = 0.0
+    family_income: Optional[int] = None
+    is_pwd: bool = False
 
-
-# ---------------------------------------------------------------------------
-# Single-scholarship scoring
-# ---------------------------------------------------------------------------
 
 @dataclass
 class _CriterionResult:
@@ -49,8 +34,8 @@ class ScholarshipMatch:
     amount: Optional[str]
     deadline: Optional[str]
     apply_link: Optional[str]
-    match_score: float                  # 0 – 100
-    eligible: bool                      # hard-fail = False
+    match_score: float          # 0–100
+    eligible: bool              # False if any hard criterion fails
     criteria: list[dict] = field(default_factory=list)
     tips: list[str] = field(default_factory=list)
 
@@ -169,20 +154,19 @@ def _generate_tips(profile: StudentProfile, s: Scholarship, eligible: bool) -> l
             tips.append(f"🔗 Apply directly at: {s.apply_link}")
         if s.amount:
             tips.append(f"💰 Scholarship value: {s.amount}")
-        tips.append("📝 Keep your income certificate and mark-sheets ready for upload.")
+        tips.append("📝 Keep income certificate and mark-sheets ready for upload.")
     else:
-        tips.append("This scholarship doesn't match your current profile.")
-        tips.append("Check the eligibility criteria above to see what's different.")
+        tips.append("Scholarship does not match the current profile.")
+        tips.append("Review the eligibility criteria above for details.")
     return tips
 
 
 def score_scholarship(profile: StudentProfile, s: Scholarship) -> ScholarshipMatch:
-    """Score a single scholarship against the student profile."""
+    """Scores a single scholarship against the student profile."""
     results = [check(profile, s) for check in _ALL_CHECKS]
 
     total_weight = sum(r.weight for r in results)
-    max_possible = 100.0  # 20 + 20 + 20 + 15 + 15 + 10
-    # Normalise to 0-100
+    max_possible = 100.0  # 20 + 20 + 20 + 15 + 15 + 10 — normalized to 0–100
     match_score = round((total_weight / max_possible) * 100, 1) if max_possible else 0.0
     all_eligible = all(r.eligible for r in results)
 
@@ -207,9 +191,7 @@ def score_scholarship(profile: StudentProfile, s: Scholarship) -> ScholarshipMat
     )
 
 
-# ---------------------------------------------------------------------------
 # Bulk recommendation
-# ---------------------------------------------------------------------------
 
 def get_recommendations(
     profile: StudentProfile,
@@ -218,14 +200,14 @@ def get_recommendations(
     eligible_only: bool = False,
     top_n: int | None = None,
 ) -> list[ScholarshipMatch]:
-    """Return scholarships ranked by match score (descending).
+    """Returns scholarships ranked by match score (descending).
 
     Parameters
     ----------
     eligible_only : bool
         If True, only fully-eligible scholarships are returned.
     top_n : int | None
-        If given, cap the result list to the top *n* matches.
+        If given, caps the result list to the top *n* matches.
     """
     matches = [score_scholarship(profile, s) for s in scholarships if s.is_active]
 
@@ -238,3 +220,4 @@ def get_recommendations(
         matches = matches[:top_n]
 
     return matches
+

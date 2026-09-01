@@ -30,7 +30,7 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)):
         db.commit()
     except IntegrityError:
         db.rollback()
-        # The pre-check above handles the usual case; this handles concurrent requests.
+        # Guards against concurrent duplicate registrations
         raise HTTPException(status_code=400, detail="Email already registered") from None
     db.refresh(user)
     return user
@@ -65,3 +65,4 @@ def login(
 @router.get("/me", response_model=schemas.UserRead)
 def read_me(current_user: models.User = Depends(get_current_user)):
     return current_user
+

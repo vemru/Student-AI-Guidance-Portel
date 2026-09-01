@@ -5,24 +5,23 @@ class Settings(BaseSettings):
     app_name: str = "Scholarship & College Directory API"
     api_v1_prefix: str = "/api/v1"
 
-    # In Docker this is injected by docker-compose (host "db").
-    # Locally it falls back to your local PostgreSQL instance.
-    database_url: str = "postgresql://postgres:i-love-modiji@localhost:5432/scholarship_db"
+    # Database — override via DATABASE_URL env var in all deployments
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/scholarship_db"
 
-    # --- Security / JWT ---
+    # JWT authentication
     secret_key: str = "change-this-secret-key-in-production"
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
 
-    # --- AI Guidance (Google Gemini) ---
-    gemini_api_key: str = ""  # Set in .env; empty = template fallback
+    # Google Gemini — set GEMINI_API_KEY in .env; empty triggers template fallback
+    gemini_api_key: str = ""
 
-    # --- Local LLM (Ollama) ---
-    ollama_base_url: str = "http://localhost:11434"  # Ollama server URL
-    ollama_model: str = "gemma3:4b"                  # Model to use (gemma3:4b, qwen3:4b, etc.)
-    ollama_enabled: bool = True                      # Set False to skip Ollama
+    # Ollama local LLM
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "gemma3:4b"
+    ollama_enabled: bool = True
 
-    # --- CORS ---
+    # CORS allowed origins
     cors_origins: list[str] = [
         "http://localhost:3000",
         "http://localhost:5173",
@@ -37,3 +36,4 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+

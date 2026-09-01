@@ -60,7 +60,7 @@ def get_scholarships(
 
     total_count = query.count()
     data = query.offset(skip).limit(limit).all()
-    
+
     return {"count": total_count, "data": data}
 
 

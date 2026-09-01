@@ -1,19 +1,12 @@
-"""
-Database seeder — run once to populate the DB with realistic sample data.
-
-Usage (inside the Docker container or locally):
-    python seed.py
-"""
-
 from app.core.security import hash_password
 from app.db.database import SessionLocal
 from app.db.models import College, Scholarship, User
 
 
-def seed_data():
+def seed_data() -> None:
     db = SessionLocal()
 
-    # ---- Admin user -------------------------------------------------------
+    # Seed admin user
     admin_email = "admin@portal.com"
     if not db.query(User).filter(User.email == admin_email).first():
         db.add(
@@ -27,7 +20,7 @@ def seed_data():
         db.commit()
         print("✅ Admin user seeded (admin@portal.com / admin1234)")
 
-    # ---- Demo student user ------------------------------------------------
+    # Seed demo student user
     student_email = "student@demo.com"
     if not db.query(User).filter(User.email == student_email).first():
         db.add(
@@ -40,13 +33,13 @@ def seed_data():
         db.commit()
         print("✅ Demo student seeded (student@demo.com / student1234)")
 
-    # ---- Skip if already seeded -------------------------------------------
+    # Skip if already seeded
     if db.query(Scholarship).first():
         print("ℹ️  Scholarships already present — skipping seed.")
         db.close()
         return
 
-    # ---- Colleges ----------------------------------------------------------
+    # Colleges
     colleges = [
         College(
             name="Bhagwan Mahavir Polytechnic",
@@ -90,11 +83,11 @@ def seed_data():
         ),
     ]
     db.add_all(colleges)
-    db.flush()  # get IDs
+    db.flush()
 
-    # ---- Scholarships ------------------------------------------------------
+    # Scholarships
     scholarships = [
-        # --- All India, multiple categories ---
+        # All India — multiple categories
         Scholarship(
             title="Post Matric Scholarship for SC Students",
             provider="National Scholarship Portal (NSP)",
@@ -192,7 +185,7 @@ def seed_data():
             state="All India",
             education_level="UG",
             min_marks_percent=60.0,
-            max_family_income=None,  # no income limit
+            max_family_income=None,
             category="All",
             pwd_only=False,
             amount="₹3,000/month (Boys) | ₹3,600/month (Girls)",
@@ -216,7 +209,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Gujarat state-specific ---
+        # Gujarat state-specific
         Scholarship(
             title="Digital Gujarat Post-Matric Scholarship",
             provider="Government of Gujarat",
@@ -263,7 +256,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Maharashtra ---
+        # Maharashtra
         Scholarship(
             title="Maharashtra Post-Matric Tuition Fee & Exam Fee for OBC Students",
             provider="Government of Maharashtra",
@@ -280,7 +273,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Karnataka ---
+        # Karnataka
         Scholarship(
             title="Karnataka Post-Matric Scholarship for SC/ST Students",
             provider="Government of Karnataka",
@@ -297,7 +290,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- PG level ---
+        # PG level
         Scholarship(
             title="UGC NET Junior Research Fellowship (JRF)",
             provider="University Grants Commission",
@@ -314,7 +307,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Inactive (for demo) ---
+        # Inactive — archival record
         Scholarship(
             title="Discontinued Legacy Scheme 2020",
             provider="Old Ministry Programme",
@@ -331,10 +324,10 @@ def seed_data():
         ),
     ]
 
-    # Link first two Gujarat scholarships to colleges
+    # Link first Gujarat Diploma scholarship to Bhagwan Mahavir Polytechnic
     for s in scholarships:
         if s.state == "Gujarat" and s.education_level == "Diploma" and colleges[0].id:
-            s.college_id = colleges[0].id  # Bhagwan Mahavir Polytechnic
+            s.college_id = colleges[0].id
             break
 
     db.add_all(scholarships)
