@@ -1,21 +1,26 @@
+import os
 import sys
 
 import httpx
+from dotenv import load_dotenv
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
 from app.db.models import College
 
-# Update with the exact API endpoint when available
+load_dotenv()
+
 API_URL = "https://api.collegedb.in/colleges"
+API_KEY = os.getenv("COLLEGEDB_API_KEY")
 
 
 def fetch_and_populate_colleges() -> None:
     """Fetches college data from external API and inserts new records into the database."""
     print(f"Fetching data from {API_URL}...")
+    headers = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
     try:
-        response = httpx.get(API_URL, timeout=10.0)
+        response = httpx.get(API_URL, headers=headers, timeout=10.0)
         response.raise_for_status()
         data = response.json()
     except httpx.HTTPError as e:
