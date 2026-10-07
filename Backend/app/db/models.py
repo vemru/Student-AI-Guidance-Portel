@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, func, ForeignKey, Table
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, Integer, String, Text, func, ForeignKey, Table
 from sqlalchemy.orm import relationship
 from app.db.database import Base
 
@@ -25,6 +25,10 @@ class Scholarship(Base):
     apply_link = Column(String(500), nullable=True)     # Official portal URL
     is_active = Column(Boolean, default=True)           # Quick toggle flag
     college_id = Column(Integer, ForeignKey("colleges.id"), nullable=True, index=True)
+    # Semantic search (Nemotron Embed via OpenRouter). JSON keeps SQLite +
+    # Postgres working without pgvector; ~21KB/row at 1024 dims.
+    embedding = Column(JSON, nullable=True)
+    embedding_updated_at = Column(DateTime(timezone=True), nullable=True)
 
     college = relationship("College", back_populates="scholarships")
 
@@ -39,6 +43,12 @@ class College(Base):
     courses_offered = Column(String(255), nullable=True)  # e.g., Diploma, BE/B.Tech, B.Sc
     is_recognized = Column(Boolean, default=True)         # UGC / AICTE recognition flag
     website = Column(String(255), nullable=True)
+    entrance_exams = Column(String(255), nullable=True)   # e.g., JEE Main via JoSAA, GUJCET via ACPC
+    lateral_entry = Column(Boolean, default=False)        # Diploma-to-degree lateral entry supported
+    eligibility_notes = Column(Text, nullable=True)       # Admission eligibility details
+    admission_url = Column(String(500), nullable=True)    # Counselling / admission portal URL
+    embedding = Column(JSON, nullable=True)
+    embedding_updated_at = Column(DateTime(timezone=True), nullable=True)
 
     scholarships = relationship("Scholarship", back_populates="college")
 

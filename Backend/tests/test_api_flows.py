@@ -1,0 +1,275 @@
+"""API flow specs: admin writes, scoring, guidance fallback, sync idempotency.
+
+Every test goes through HTTP (TestClient) and asserts on responses only —
+never the DB, never internals. The only mocked boundary is OpenRouter,
+which is an external API (or absent entirely: these flows run keyless).
+"""
+
+from unittest.mock import patch
+
+from app.core import security
+from app.db import models
+from app.services import embeddings as emb
+
+ADMIN_EMAIL = "flows-admin@example.com"
+ADMIN_PASS = "adminpass123"
+
+
+def _admin_headers(db_session, client):
+    db_session.add(
+        models.User(
+            email=ADMIN_EMAIL,
+            hashed_password=security.hash_password(ADMIN_PASS),
+            is_superuser=True,
+        )
+    )
+    db_session.commit()
+    login = client.post(
+        "/api/v1/auth/login",
+        data={"username": ADMIN_EMAIL, "password": ADMIN_PASS},
+    )
+    assert login.status_code == 200
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def test_admin_can_create_read_and_update_scholarship(client, db_session):
+    headers = _admin_headers(db_session, client)
+
+    created = client.post(
+        "/api/v1/scholarships",
+        json={
+            "title": "Flow Pragati Grant",
+            "provider": "AICTE",
+            "description": "support for girls in diploma engineering",
+            "state": "All India",
+            "education_level": "Diploma",
+            "min_marks_percent": 60.0,
+            "max_family_income": 800000,
+            "category": "All",
+            "pwd_only": False,
+            "amount": "₹50,000 per annum",
+            "deadline": "2026-12-31",
+            "apply_link": "https://scholarships.gov.in",
+            "is_active": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    sid = created.json()["id"]
+
+    fetched = client.get(f"/api/v1/scholarships/{sid}")
+    assert fetched.status_code == 200
+    assert fetched.json()["title"] == "Flow Pragati Grant"
+
+    patched = client.patch(
+        f"/api/v1/scholarships/{sid}",
+        json={"amount": "₹75,000 per annum"},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["amount"] == "₹75,000 per annum"
+
+    # New row is findable through the public search seam (keyword fallback).
+    # Keyless => hermetic: no live OpenRouter call, no quota burn.
+    with patch.object(emb.settings, "openrouter_api_key", ""):
+        found = client.get("/api/v1/scholarships/semantic", params={"q": "girls"})
+    assert found.status_code == 200
+    assert "Flow Pragati Grant" in {d["title"] for d in found.json()["data"]}
+
+
+def test_admin_can_create_read_and_update_college(client, db_session):
+    headers = _admin_headers(db_session, client)
+
+    created = client.post(
+        "/api/v1/colleges",
+        json={
+            "name": "Flow Lateral College",
+            "state": "Gujarat",
+            "city": "Ahmedabad",
+            "courses_offered": "B.E. Computer Engineering",
+            "is_recognized": True,
+            "eligibility_notes": "diploma lateral entry supported via ACPC",
+            "entrance_exams": "GUJCET via ACPC",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    cid = created.json()["id"]
+
+    fetched = client.get(f"/api/v1/colleges/{cid}")
+    assert fetched.status_code == 200
+    assert fetched.json()["city"] == "Ahmedabad"
+
+    patched = client.patch(
+        f"/api/v1/colleges/{cid}",
+        json={"city": "Surat"},
+        headers=headers,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["city"] == "Surat"
+
+    # Colleges previously had no search at all; the new seam must find it.
+    with patch.object(emb.settings, "openrouter_api_key", ""):
+        found = client.get("/api/v1/colleges/semantic", params={"q": "lateral"})
+    assert found.status_code == 200
+    assert "Flow Lateral College" in {d["name"] for d in found.json()["data"]}
+
+
+def test_non_admin_cannot_create_scholarship(client, db_session):
+    db_session.add(
+        models.User(
+            email="plain@example.com",
+            hashed_password=security.hash_password("securepass123"),
+        )
+    )
+    db_session.commit()
+    login = client.post(
+        "/api/v1/auth/login",
+        data={"username": "plain@example.com", "password": "securepass123"},
+    )
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    denied = client.post(
+        "/api/v1/scholarships",
+        json={
+            "title": "Nope",
+            "state": "All India",
+            "education_level": "Diploma",
+            "min_marks_percent": 0.0,
+            "category": "All",
+            "pwd_only": False,
+            "is_active": True,
+        },
+        headers=headers,
+    )
+    assert denied.status_code == 403
+
+
+def test_recommendations_rank_filter_and_limit(client, db_session):
+    db_session.add_all(
+        [
+            models.Scholarship(
+                title="Flow Open Grant",
+                provider="Gov",
+                state="Gujarat",
+                education_level="Diploma",
+                min_marks_percent=50.0,
+                max_family_income=600000,
+                category="All",
+                pwd_only=False,
+                is_active=True,
+            ),
+            models.Scholarship(
+                title="Flow SC Only Grant",
+                provider="Gov",
+                state="Gujarat",
+                education_level="Diploma",
+                min_marks_percent=50.0,
+                max_family_income=600000,
+                category="SC",
+                pwd_only=False,
+                is_active=True,
+            ),
+        ]
+    )
+    db_session.commit()
+    profile = {
+        "state": "Gujarat",
+        "category": "General",
+        "education_level": "Diploma",
+        "marks_percent": 70.0,
+        "family_income": 400000,
+        "is_pwd": False,
+    }
+    full = client.post("/api/v1/recommendations", json=profile)
+    assert full.status_code == 200
+    titles = [r["title"] for r in full.json()["results"]]
+    assert titles[0] == "Flow Open Grant"  # eligible outranks category-mismatched
+    sc_only = next(r for r in full.json()["results"] if r["title"] == "Flow SC Only Grant")
+    assert sc_only["eligible"] is False
+
+    eligible_only = client.post(
+        "/api/v1/recommendations", json=profile, params={"eligible_only": True}
+    )
+    assert {r["title"] for r in eligible_only.json()["results"]} == {"Flow Open Grant"}
+
+    limited = client.post("/api/v1/recommendations", json=profile, params={"top_n": 1})
+    assert limited.json()["results"] == full.json()["results"][:1]
+
+
+def test_semantic_falls_back_on_cold_start(client, db_session):
+    """Query embeds fine but no rows have vectors yet => keyword results."""
+    db_session.add(
+        models.Scholarship(
+            title="Cold Start Grant",
+            description="support for girls in diploma engineering",
+            state="All India",
+            education_level="Diploma",
+            min_marks_percent=10.0,
+            category="All",
+            pwd_only=False,
+            is_active=True,
+        )
+    )
+    db_session.commit()
+    fake_qvec = [1.0] + [0.0] * 1023
+    with patch.object(emb, "embed_query", return_value=fake_qvec):
+        found = client.get("/api/v1/scholarships/semantic", params={"q": "girls"})
+    assert found.status_code == 200
+    body = found.json()
+    assert body["provider"] == "keyword-fallback"
+    assert "Cold Start Grant" in {d["title"] for d in body["data"]}
+
+
+def test_guidance_without_embeddings_names_eligible_scheme(client, db_session):
+    db_session.add(
+        models.Scholarship(
+            title="Flow Template Grant",
+            provider="Gov",
+            amount="₹20,000 per annum",
+            deadline="2026-12-31",
+            apply_link="https://example.com/apply",
+            state="Gujarat",
+            education_level="Diploma",
+            min_marks_percent=50.0,
+            category="All",
+            pwd_only=False,
+            is_active=True,
+        )
+    )
+    db_session.commit()
+    with patch.object(emb.settings, "openrouter_api_key", ""), patch.object(
+        emb.settings, "ollama_enabled", False
+    ), patch.object(emb.settings, "gemini_api_key", ""):
+        r = client.post(
+            "/api/v1/recommendations/guidance",
+            json={
+                "profile": {
+                    "state": "Gujarat",
+                    "category": "General",
+                    "education_level": "Diploma",
+                    "marks_percent": 70.0,
+                    "family_income": 400000,
+                    "is_pwd": False,
+                },
+                "question": "which scholarship should I apply for first?",
+            },
+        )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["provider"] == "template"
+    assert body["ai_powered"] is False
+    assert "Flow Template Grant" in body["response"]
+
+
+def test_external_sync_twice_second_adds_nothing(client, db_session):
+    headers = _admin_headers(db_session, client)
+    with patch.object(emb.settings, "openrouter_api_key", ""):
+        first = client.post("/api/v1/external/sync", headers=headers)
+        assert first.status_code == 200
+        assert first.json()["details"]["new_scholarships_synced"] > 0
+
+        second = client.post("/api/v1/external/sync", headers=headers)
+    assert second.status_code == 200
+    details = second.json()["details"]
+    assert details["new_scholarships_synced"] == 0
+    assert details["new_colleges_synced"] == 0

@@ -1,20 +1,20 @@
-fastapi
-uvicorn[standard]
-sqlalchemy
-psycopg2-binary
-pydantic
-pydantic-settings
-alembic
-PyJWT
-bcrypt
-email-validator
-python-multipart
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+sqlalchemy>=2,<3
+psycopg2-binary>=2.9,<3
+pydantic>=2.7,<3
+pydantic-settings>=2.2,<3
+alembic>=1.13,<2
+PyJWT>=2.8,<3
+bcrypt>=4.1,<6
+email-validator>=2.1,<3
+python-multipart>=0.0.9,<1
 
 # AI Guidance (Google Gemini)
-google-genai
+google-genai>=1,<3
 
 # Testing
-pytest
-httpx
-openai
-python-dotenv
+pytest>=8,<10
+httpx>=0.27,<1
+openai>=1,<4
+python-dotenv>=1,<2

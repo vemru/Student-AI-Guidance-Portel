@@ -2,6 +2,12 @@ import os
 
 # Must be set before importing app modules so the app engine uses SQLite.
 os.environ["DATABASE_URL"] = "sqlite://"
+# Hermetic suite: blank the embedding key BEFORE app import so pydantic's
+# env_file=".env" cannot pick up the real gitignored .env key during pytest.
+# With no key, embed_texts()/aembed_texts() short-circuit to None and every
+# semantic/guidance path falls back to keywords — zero OpenRouter quota burn.
+# The single opt-in live test re-injects the real key explicitly.
+os.environ["OPENROUTER_API_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient

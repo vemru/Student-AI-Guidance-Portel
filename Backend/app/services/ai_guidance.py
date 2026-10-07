@@ -31,6 +31,7 @@ def _build_prompt(
     profile: StudentProfile,
     question: str,
     top_matches: list[ScholarshipMatch],
+    top_colleges: list | None = None,
 ) -> str:
     scholarship_block = ""
     for i, m in enumerate(top_matches[:5], 1):
@@ -41,6 +42,21 @@ def _build_prompt(
         )
     if not scholarship_block:
         scholarship_block = "  (No matching scholarships found in the database)\n"
+
+    college_block = ""
+    for i, c in enumerate((top_colleges or [])[:3], 1):
+        name = getattr(c, "name", "?")
+        city = getattr(c, "city", "") or ""
+        state = getattr(c, "state", "") or ""
+        courses = getattr(c, "courses_offered", "") or ""
+        notes = getattr(c, "eligibility_notes", "") or ""
+        lateral = getattr(c, "lateral_entry", False)
+        college_block += (
+            f"  {i}. {name} ({city}, {state}) — Courses: {courses}; "
+            f"Lateral entry: {'yes' if lateral else 'no'}; Notes: {notes[:300]}\n"
+        )
+    if not college_block:
+        college_block = "  (No college entries retrieved for this question)\n"
 
     income_str = f"₹{profile.family_income:,} per year" if profile.family_income is not None else "not provided"
 
@@ -57,6 +73,9 @@ def _build_prompt(
 ## Top Matching Scholarships from Our Database
 {scholarship_block}
 
+## Relevant Colleges from Our Directory
+{college_block}
+
 ## Student's Question
 {question}
 
@@ -65,10 +84,13 @@ def _build_prompt(
 2. Provide actionable, step-by-step advice.
 3. Mention specific deadlines and amounts where relevant.
 4. If the student asks about career guidance or college selection, give advice tailored to their education level and state.
-5. Be encouraging, practical, and specific to the Indian education system.
-6. Keep the response concise but thorough (300-500 words).
-7. Use simple language — the student may not be fluent in English.
-8. Format the response with clear sections and bullet points.
+5. Only recommend a college when its courses / notes support the student's
+   education level. Never recommend a college whose notes explicitly exclude
+   them (e.g. "no diploma lateral entry") — embeddings miss negation, rules win.
+6. Be encouraging, practical, and specific to the Indian education system.
+7. Keep the response concise but thorough (300-500 words).
+8. Use simple language — the student may not be fluent in English.
+9. Format the response with clear sections and bullet points.
 """
     return prompt
 
@@ -261,6 +283,7 @@ async def generate_guidance(
     profile: StudentProfile,
     question: str,
     top_matches: list[ScholarshipMatch],
+    top_colleges: list | None = None,
 ) -> dict:
     """Generate AI-powered guidance using the first available provider.
 
@@ -271,7 +294,7 @@ async def generate_guidance(
     dict with keys: ``response`` (str), ``ai_powered`` (bool),
     ``provider`` (str — "ollama", "gemini", or "template").
     """
-    prompt = _build_prompt(profile, question, top_matches)
+    prompt = _build_prompt(profile, question, top_matches, top_colleges)
 
     # --- 1. Try Ollama (local LLM) ---
     ollama_response = await _call_ollama(prompt)

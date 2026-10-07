@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     ollama_model: str = "gemma3:4b"                  # Model to use (gemma3:4b, qwen3:4b, etc.)
     ollama_enabled: bool = True                      # Set False to skip Ollama
 
+    # --- OpenRouter Embeddings ---
+    openrouter_api_key: str = ""
+    embed_model: str = "nvidia/llama-nemotron-embed-vl-1b-v2:free"
+    embed_dim: int = 1024
+    embed_enabled: bool = True
+    embed_timeout: float = 30.0
+
     # --- CORS ---
     cors_origins: list[str] = [
         "http://localhost:3000",

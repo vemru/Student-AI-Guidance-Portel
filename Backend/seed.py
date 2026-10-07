@@ -1,52 +1,36 @@
-"""
-Database seeder — run once to populate the DB with realistic sample data.
-
-Usage (inside the Docker container or locally):
-    python seed.py
-"""
+import os
 
 from app.core.security import hash_password
 from app.db.database import SessionLocal
 from app.db.models import College, Scholarship, User
 
 
-def seed_data():
+def seed_data() -> None:
     db = SessionLocal()
 
-    # ---- Admin user -------------------------------------------------------
-    admin_email = "admin@portal.com"
-    if not db.query(User).filter(User.email == admin_email).first():
+    admin_email = os.getenv("SEED_ADMIN_EMAIL")
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD")
+    if bool(admin_email) != bool(admin_password):
+        raise ValueError("Set both SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD, or neither")
+    if admin_email and admin_password and not db.query(User).filter(User.email == admin_email).first():
         db.add(
             User(
                 email=admin_email,
                 full_name="System Administrator",
-                hashed_password=hash_password("admin1234"),
+                hashed_password=hash_password(admin_password),
                 is_superuser=True,
             )
         )
         db.commit()
-        print("✅ Admin user seeded (admin@portal.com / admin1234)")
+        print(f"Admin user seeded ({admin_email})")
 
-    # ---- Demo student user ------------------------------------------------
-    student_email = "student@demo.com"
-    if not db.query(User).filter(User.email == student_email).first():
-        db.add(
-            User(
-                email=student_email,
-                full_name="Demo Student",
-                hashed_password=hash_password("student1234"),
-            )
-        )
-        db.commit()
-        print("✅ Demo student seeded (student@demo.com / student1234)")
-
-    # ---- Skip if already seeded -------------------------------------------
+    # Skip if already seeded
     if db.query(Scholarship).first():
         print("ℹ️  Scholarships already present — skipping seed.")
         db.close()
         return
 
-    # ---- Colleges ----------------------------------------------------------
+    # Colleges
     colleges = [
         College(
             name="Bhagwan Mahavir Polytechnic",
@@ -63,6 +47,10 @@ def seed_data():
             courses_offered="B.Tech, M.Tech, PhD",
             is_recognized=True,
             website="https://www.svnit.ac.in",
+            entrance_exams="JEE Main via JoSAA/CSAB",
+            lateral_entry=False,
+            eligibility_notes="10+2 with Physics, Chemistry, Maths; no diploma lateral entry into NITs.",
+            admission_url="https://josaa.nic.in",
         ),
         College(
             name="Government Polytechnic, Ahmedabad",
@@ -71,6 +59,9 @@ def seed_data():
             courses_offered="Diploma in CE, IT, EE, ME, Civil",
             is_recognized=True,
             website="https://gpahmedabad.ac.in",
+            entrance_exams="Class 10 merit via ACPDC Gujarat",
+            lateral_entry=False,
+            eligibility_notes="Diploma admission after Class 10; its graduates enter degree 2nd year via ACPC D2D lateral entry.",
         ),
         College(
             name="IIT Bombay",
@@ -79,6 +70,10 @@ def seed_data():
             courses_offered="B.Tech, M.Tech, MSc, PhD",
             is_recognized=True,
             website="https://www.iitb.ac.in",
+            entrance_exams="JEE Advanced via JoSAA",
+            lateral_entry=False,
+            eligibility_notes="10+2 with PCM + JEE Main cutoff; no diploma lateral entry into IITs.",
+            admission_url="https://josaa.nic.in",
         ),
         College(
             name="NIT Surathkal",
@@ -87,14 +82,30 @@ def seed_data():
             courses_offered="B.Tech, M.Tech, MCA, PhD",
             is_recognized=True,
             website="https://www.nitk.ac.in",
+            entrance_exams="JEE Main via JoSAA/CSAB",
+            lateral_entry=False,
+            eligibility_notes="10+2 with PCM; no diploma lateral entry into NITs.",
+            admission_url="https://josaa.nic.in",
+        ),
+        College(
+            name="L.D. College of Engineering",
+            state="Gujarat",
+            city="Ahmedabad",
+            courses_offered="B.Tech, M.Tech",
+            is_recognized=True,
+            website="https://www.ldce.ac.in",
+            entrance_exams="GUJCET + boards via ACPC; D2D lateral via ACPC",
+            lateral_entry=True,
+            eligibility_notes="Diploma holders enter B.Tech 2nd year through ACPC Diploma-to-Degree counselling.",
+            admission_url="https://acpc.in",
         ),
     ]
     db.add_all(colleges)
-    db.flush()  # get IDs
+    db.flush()
 
-    # ---- Scholarships ------------------------------------------------------
+    # Scholarships
     scholarships = [
-        # --- All India, multiple categories ---
+        # All India — multiple categories
         Scholarship(
             title="Post Matric Scholarship for SC Students",
             provider="National Scholarship Portal (NSP)",
@@ -192,7 +203,7 @@ def seed_data():
             state="All India",
             education_level="UG",
             min_marks_percent=60.0,
-            max_family_income=None,  # no income limit
+            max_family_income=None,
             category="All",
             pwd_only=False,
             amount="₹3,000/month (Boys) | ₹3,600/month (Girls)",
@@ -216,7 +227,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Gujarat state-specific ---
+        # Gujarat state-specific
         Scholarship(
             title="Digital Gujarat Post-Matric Scholarship",
             provider="Government of Gujarat",
@@ -263,7 +274,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Maharashtra ---
+        # Maharashtra
         Scholarship(
             title="Maharashtra Post-Matric Tuition Fee & Exam Fee for OBC Students",
             provider="Government of Maharashtra",
@@ -280,7 +291,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Karnataka ---
+        # Karnataka
         Scholarship(
             title="Karnataka Post-Matric Scholarship for SC/ST Students",
             provider="Government of Karnataka",
@@ -297,7 +308,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- PG level ---
+        # PG level
         Scholarship(
             title="UGC NET Junior Research Fellowship (JRF)",
             provider="University Grants Commission",
@@ -314,7 +325,7 @@ def seed_data():
             is_active=True,
         ),
 
-        # --- Inactive (for demo) ---
+        # Inactive — archival record
         Scholarship(
             title="Discontinued Legacy Scheme 2020",
             provider="Old Ministry Programme",
@@ -331,10 +342,10 @@ def seed_data():
         ),
     ]
 
-    # Link first two Gujarat scholarships to colleges
+    # Link first Gujarat Diploma scholarship to Bhagwan Mahavir Polytechnic
     for s in scholarships:
         if s.state == "Gujarat" and s.education_level == "Diploma" and colleges[0].id:
-            s.college_id = colleges[0].id  # Bhagwan Mahavir Polytechnic
+            s.college_id = colleges[0].id
             break
 
     db.add_all(scholarships)

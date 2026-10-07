@@ -154,9 +154,16 @@ async def get_ai_guidance(
     Returns a detailed, personalised response with scholarship advice,
     career tips, and next steps.
 
-    Uses Google Gemini when an API key is configured; otherwise falls back
-    to a rich template-based response.
+    Retrieval is eligible-first: rule-scored matches are ranked with
+    eligible scholarships before partial ones, then boosted by semantic
+    similarity to the question. Only the question text is sent to the
+    embedding API (never income/category/PWD on the free tier).
     """
+    import asyncio
+
+    from app.core.config import settings
+    from app.services import embeddings as emb
+
     profile = StudentProfile(
         state=payload.profile.state,
         category=payload.profile.category,
@@ -166,11 +173,53 @@ async def get_ai_guidance(
         is_pwd=payload.profile.is_pwd,
     )
 
-    # Get scholarship matches to feed into the AI prompt
+    # Full rule-ranked list (not top-5) so eligible-first rerank sees all.
     all_scholarships = db.query(models.Scholarship).all()
-    matches = get_recommendations(profile, all_scholarships, top_n=5)
+    rule_matches = get_recommendations(profile, all_scholarships)
+    by_id = {m.scholarship_id: m for m in rule_matches}
 
-    result = await generate_guidance(profile, payload.question, matches)
+    # Semantic boost (best-effort; None -> pure rule order).
+    try:
+        qvec = await asyncio.to_thread(emb.embed_query, payload.question)
+    except Exception:  # noqa: BLE001
+        qvec = None
+
+    if qvec:
+        scored: list[tuple[tuple, object]] = []
+        for s in all_scholarships:
+            m = by_id.get(s.id)
+            if not m:
+                continue
+            vec = getattr(s, "embedding", None)
+            sem = emb.cosine_similarity(qvec, vec) if vec and len(vec) == settings.embed_dim else 0.0
+            combined = m.match_score + sem * 10.0
+            # Eligible first, then combined score. Ineligible SC-only / PWD-only
+            # schemes can never outrank an eligible one via semantics.
+            scored.append(((0 if m.eligible else 1, -combined), m))
+        scored.sort(key=lambda t: t[0])
+        matches = [m for _, m in scored[:5]]
+    else:
+        matches = rule_matches[:5]
+
+    # College retrieval for college-flavoured questions (top-3, semantic).
+    top_colleges: list = []
+    try:
+        colleges = db.query(models.College).limit(200).all()
+        if qvec:
+            cscored = []
+            for c in colleges:
+                vec = getattr(c, "embedding", None)
+                if not vec or len(vec) != settings.embed_dim:
+                    continue
+                cscored.append((emb.cosine_similarity(qvec, vec), c))
+            cscored.sort(key=lambda t: t[0], reverse=True)
+            top_colleges = [c for _, c in cscored[:3]]
+        else:
+            top_colleges = [c for c in colleges if c.state == profile.state][:3]
+    except Exception:  # noqa: BLE001
+        top_colleges = []
+
+    result = await generate_guidance(profile, payload.question, matches, top_colleges)
 
     return GuidanceResponse(
         response=result["response"],
