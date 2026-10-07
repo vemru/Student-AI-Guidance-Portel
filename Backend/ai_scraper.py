@@ -37,7 +37,6 @@ def execute_web_search(query: str) -> str:
             timeout=10.0,
         )
         response.raise_for_status()
-        # Truncate to avoid LLM token limits
         text = _strip_html_tags(response.text)[:6000]
         print(f"Search returned {len(text)} characters.")
         print(f"Preview: {text[:300]}...")
@@ -70,7 +69,6 @@ def extract_scholarships_via_llm(search_text: str) -> list[dict]:
 
     print("Sending search data to OpenRouter LLM for extraction...")
 
-    # Initialized OpenAI client pointing to OpenRouter
     client = OpenAI(
         base_url="https://openrouter.ai/api/v1",
         api_key=api_key,
@@ -114,7 +112,6 @@ def extract_scholarships_via_llm(search_text: str) -> list[dict]:
         elif "```" in content:
             content = content.split("```", 1)[1].split("```", 1)[0]
 
-        # Extract JSON object or array from output
         json_match = re.search(r'(\{.*\}|\[.*\])', content, re.DOTALL)
         if json_match:
             content = json_match.group(1)
@@ -122,7 +119,6 @@ def extract_scholarships_via_llm(search_text: str) -> list[dict]:
         content = content.strip()
         data = json.loads(content)
 
-        # Handle model wrapping list in a dict
         if isinstance(data, dict):
             for key, val in data.items():
                 if isinstance(val, list):

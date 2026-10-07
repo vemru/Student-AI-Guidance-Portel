@@ -1,3 +1,15 @@
+"""
+AI-powered Student Guidance Service.
+
+Priority chain:
+  1. **Local LLM via Ollama** — fast, private, no API key needed
+  2. **Google Gemini API**     — cloud-based, needs free API key
+  3. **Template fallback**     — always works, no dependencies
+
+Whichever succeeds first is used.  Failures are logged and the next
+provider is tried automatically.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -11,12 +23,15 @@ from app.services.recommendation import ScholarshipMatch, StudentProfile
 logger = logging.getLogger(__name__)
 
 
-# Shared prompt builder
+# ---------------------------------------------------------------------------
+# Prompt builder (shared by all providers)
+# ---------------------------------------------------------------------------
 
 def _build_prompt(
     profile: StudentProfile,
     question: str,
     top_matches: list[ScholarshipMatch],
+    top_colleges: list | None = None,
 ) -> str:
     scholarship_block = ""
     for i, m in enumerate(top_matches[:5], 1):
@@ -28,9 +43,24 @@ def _build_prompt(
     if not scholarship_block:
         scholarship_block = "  (No matching scholarships found in the database)\n"
 
+    college_block = ""
+    for i, c in enumerate((top_colleges or [])[:3], 1):
+        name = getattr(c, "name", "?")
+        city = getattr(c, "city", "") or ""
+        state = getattr(c, "state", "") or ""
+        courses = getattr(c, "courses_offered", "") or ""
+        notes = getattr(c, "eligibility_notes", "") or ""
+        lateral = getattr(c, "lateral_entry", False)
+        college_block += (
+            f"  {i}. {name} ({city}, {state}) — Courses: {courses}; "
+            f"Lateral entry: {'yes' if lateral else 'no'}; Notes: {notes[:300]}\n"
+        )
+    if not college_block:
+        college_block = "  (No college entries retrieved for this question)\n"
+
     income_str = f"₹{profile.family_income:,} per year" if profile.family_income is not None else "not provided"
 
-    return f"""You are a knowledgeable AI Student Guidance Counselor for an Indian scholarship & college portal.
+    prompt = f"""You are a friendly and knowledgeable AI Student Guidance Counselor for an Indian scholarship & college portal.
 
 ## Student Profile
 - State / Domicile: {profile.state}
@@ -40,28 +70,37 @@ def _build_prompt(
 - Annual Family Income: {income_str}
 - Person with Disability (PWD): {'Yes' if profile.is_pwd else 'No'}
 
-## Top Matching Scholarships from Database
+## Top Matching Scholarships from Our Database
 {scholarship_block}
+
+## Relevant Colleges from Our Directory
+{college_block}
 
 ## Student's Question
 {question}
 
 ## Instructions
-1. Answer the student's question directly, referencing their profile and matching scholarships above.
+1. Answer the student's question directly, referencing their profile and the matching scholarships above.
 2. Provide actionable, step-by-step advice.
 3. Mention specific deadlines and amounts where relevant.
-4. If the question covers career guidance or college selection, tailor advice to their education level and state.
-5. Be encouraging, practical, and specific to the Indian education system.
-6. Keep the response concise but thorough (300–500 words).
-7. Use simple language.
-8. Format the response with clear sections and bullet points.
+4. If the student asks about career guidance or college selection, give advice tailored to their education level and state.
+5. Only recommend a college when its courses / notes support the student's
+   education level. Never recommend a college whose notes explicitly exclude
+   them (e.g. "no diploma lateral entry") — embeddings miss negation, rules win.
+6. Be encouraging, practical, and specific to the Indian education system.
+7. Keep the response concise but thorough (300-500 words).
+8. Use simple language — the student may not be fluent in English.
+9. Format the response with clear sections and bullet points.
 """
+    return prompt
 
 
+# ---------------------------------------------------------------------------
 # Provider 1: Ollama (local LLM)
+# ---------------------------------------------------------------------------
 
 async def _call_ollama(prompt: str) -> Optional[str]:
-    """Calls local Ollama instance. Returns None on failure."""
+    """Call a local Ollama instance. Returns None on any failure."""
     if not settings.ollama_enabled or not settings.ollama_base_url:
         return None
 
@@ -94,7 +133,9 @@ async def _call_ollama(prompt: str) -> Optional[str]:
         return None
 
 
+# ---------------------------------------------------------------------------
 # Provider 2: Google Gemini
+# ---------------------------------------------------------------------------
 
 _gemini_client = None
 
@@ -108,15 +149,15 @@ def _get_gemini_client():
     try:
         from google import genai
         _gemini_client = genai.Client(api_key=settings.gemini_api_key)
-        logger.info("Gemini client initialized.")
+        logger.info("Gemini client initialised.")
         return _gemini_client
     except Exception:
-        logger.exception("Failed to initialize Gemini client")
+        logger.exception("Failed to initialise Gemini client")
         return None
 
 
 async def _call_gemini(prompt: str) -> Optional[str]:
-    """Calls Google Gemini API. Returns None on failure."""
+    """Call Google Gemini API. Returns None on any failure."""
     client = _get_gemini_client()
     if client is None:
         return None
@@ -131,28 +172,33 @@ async def _call_gemini(prompt: str) -> Optional[str]:
         return None
 
 
+# ---------------------------------------------------------------------------
 # Provider 3: Template fallback
+# ---------------------------------------------------------------------------
 
 def _fallback_guidance(
     profile: StudentProfile,
     question: str,
     top_matches: list[ScholarshipMatch],
 ) -> str:
-    """Generates structured guidance response without an LLM."""
+    """Generate a structured guidance response without any LLM."""
+
     eligible_matches = [m for m in top_matches if m.eligible]
     partial_matches = [m for m in top_matches if not m.eligible][:3]
 
     sections: list[str] = []
 
+    # --- Header ---
     sections.append(
-        f"## 🎓 Guidance Summary\n\n"
-        f"Based on your profile — **{profile.education_level}** student from "
+        f"## 🎓 Personalised Guidance for You\n\n"
+        f"Hello! Based on your profile — **{profile.education_level}** student from "
         f"**{profile.state}**, **{profile.category}** category with "
-        f"**{profile.marks_percent}%** marks.\n"
+        f"**{profile.marks_percent}%** marks — here is my guidance.\n"
     )
 
+    # --- Scholarship recommendations ---
     if eligible_matches:
-        sections.append("### ✅ Eligible Scholarships\n")
+        sections.append("### ✅ Scholarships You're Eligible For\n")
         for m in eligible_matches:
             sections.append(
                 f"- **{m.title}** ({m.provider or 'N/A'})\n"
@@ -164,8 +210,9 @@ def _fallback_guidance(
     else:
         sections.append(
             "### ⚠️ No Exact Matches Found\n\n"
-            "No perfect match found for the current profile. "
-            "Check back when new scholarships are added or update profile details.\n"
+            "Based on your current profile, we couldn't find a perfect match. "
+            "This could change — check back when new scholarships are added, "
+            "or update your profile details.\n"
         )
 
     if partial_matches:
@@ -177,6 +224,7 @@ def _fallback_guidance(
                 f"- **{m.title}** ({m.match_score}% match) — {reasons}\n"
             )
 
+    # --- General advice ---
     sections.append("\n### 📋 General Advice\n")
 
     advice_by_level = {
@@ -184,18 +232,18 @@ def _fallback_guidance(
             "Look into AICTE Pragati (for girls) and Saksham (for PWD) schemes.",
             "Apply on the National Scholarship Portal (scholarships.gov.in) — most central schemes are listed there.",
             "Check your state's post-matric scholarship portal for state-specific schemes.",
-            "Keep bonafide certificate, income certificate, and caste certificate ready.",
+            "Keep your bonafide certificate, income certificate, and caste certificate ready.",
         ],
         "ug": [
             "Explore UGC fellowships and INSPIRE scholarships for science students.",
             "Many private companies offer CSR scholarships — check Buddy4Study and Vidyasaarathi.",
-            "Start preparing for GATE/CAT/GRE early if considering post-graduation.",
+            "Start preparing for GATE/CAT/GRE early if you're considering post-graduation.",
             "Maintain above 60% to stay eligible for most government schemes.",
         ],
         "pg": [
             "Apply for UGC NET JRF for research funding.",
             "Check CSIR, ICMR, and DBT fellowships for science streams.",
-            "State-level fellowships often have less competition.",
+            "State-level fellowships often have less competition — don't ignore them.",
             "Consider teaching assistantships at your institution.",
         ],
     }
@@ -205,42 +253,50 @@ def _fallback_guidance(
     for tip in advice:
         sections.append(f"- {tip}\n")
 
+    # --- Income-specific ---
     if profile.family_income and profile.family_income <= 250000:
         sections.append(
-            "\n### 💡 Low-Income Tip\n"
-            "With family income under ₹2.5 lakh, most government fee-waiver and "
-            "maintenance-allowance schemes apply. Ensure the income certificate is "
-            "current (issued within the last year).\n"
+            "\n### 💡 Low-Income Specific Tip\n"
+            "With a family income under ₹2.5 lakh, you qualify for most government "
+            "fee-waiver and maintenance-allowance schemes. Make sure your income "
+            "certificate is up to date (issued within the last year).\n"
         )
 
+    # --- Answer the question ---
     sections.append(
         f"\n### 🗨️ Regarding Your Question\n"
         f"*\"{question}\"*\n\n"
-        f"Based on the profile and available data, prioritize the eligible scholarships "
-        f"listed above. Apply to all — there is no application limit — and prioritize "
-        f"scholarships with the earliest deadlines first.\n"
+        f"Based on your profile and the available data, I recommend focusing on "
+        f"the eligible scholarships listed above. Apply to all of them — there is "
+        f"no limit on applications, and casting a wider net increases your chances. "
+        f"Prioritise scholarships with the earliest deadlines first.\n"
     )
 
     return "\n".join(sections)
 
 
+# ---------------------------------------------------------------------------
 # Public API
+# ---------------------------------------------------------------------------
 
 async def generate_guidance(
     profile: StudentProfile,
     question: str,
     top_matches: list[ScholarshipMatch],
+    top_colleges: list | None = None,
 ) -> dict:
-    """Generates guidance using the first available provider.
+    """Generate AI-powered guidance using the first available provider.
 
     Priority: Ollama (local) → Gemini (cloud) → Template (fallback).
 
-    Returns dict with keys: ``response`` (str), ``ai_powered`` (bool),
+    Returns
+    -------
+    dict with keys: ``response`` (str), ``ai_powered`` (bool),
     ``provider`` (str — "ollama", "gemini", or "template").
     """
-    prompt = _build_prompt(profile, question, top_matches)
+    prompt = _build_prompt(profile, question, top_matches, top_colleges)
 
-    # 1. Ollama (local LLM)
+    # --- 1. Try Ollama (local LLM) ---
     ollama_response = await _call_ollama(prompt)
     if ollama_response:
         return {
@@ -249,7 +305,7 @@ async def generate_guidance(
             "provider": f"ollama/{settings.ollama_model}",
         }
 
-    # 2. Gemini (cloud)
+    # --- 2. Try Gemini (cloud) ---
     gemini_response = await _call_gemini(prompt)
     if gemini_response:
         return {
@@ -258,10 +314,9 @@ async def generate_guidance(
             "provider": "gemini/gemini-2.0-flash",
         }
 
-    # 3. Template fallback
+    # --- 3. Template fallback ---
     return {
         "response": _fallback_guidance(profile, question, top_matches),
         "ai_powered": False,
         "provider": "template",
     }
-

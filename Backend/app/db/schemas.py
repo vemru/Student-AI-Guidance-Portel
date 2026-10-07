@@ -26,6 +26,23 @@ class ScholarshipCreate(ScholarshipBase):
     pass
 
 
+class ScholarshipUpdate(BaseModel):
+    title: Optional[str] = None
+    provider: Optional[str] = None
+    description: Optional[str] = None
+    state: Optional[str] = None
+    education_level: Optional[str] = None
+    min_marks_percent: Optional[float] = None
+    max_family_income: Optional[int] = None
+    category: Optional[str] = None
+    pwd_only: Optional[bool] = None
+    amount: Optional[str] = None
+    deadline: Optional[str] = None
+    apply_link: Optional[str] = None
+    is_active: Optional[bool] = None
+    college_id: Optional[int] = None
+
+
 class ScholarshipResponse(ScholarshipBase):
     id: int
 
@@ -37,6 +54,17 @@ class PaginatedScholarships(BaseModel):
     data: list[ScholarshipResponse]
 
 
+class SemanticScholarshipHit(ScholarshipResponse):
+    semantic_score: float = 0.0
+
+
+class PaginatedSemanticScholarships(BaseModel):
+    count: int
+    query: str
+    provider: str  # embed model or "keyword-fallback"
+    data: list[SemanticScholarshipHit]
+
+
 # --- COLLEGE SCHEMAS ---
 
 class CollegeBase(BaseModel):
@@ -46,10 +74,27 @@ class CollegeBase(BaseModel):
     courses_offered: Optional[str] = None
     is_recognized: bool = True
     website: Optional[str] = None
+    entrance_exams: Optional[str] = None
+    lateral_entry: bool = False
+    eligibility_notes: Optional[str] = None
+    admission_url: Optional[str] = None
 
 
 class CollegeCreate(CollegeBase):
     pass
+
+
+class CollegeUpdate(BaseModel):
+    name: Optional[str] = None
+    state: Optional[str] = None
+    city: Optional[str] = None
+    courses_offered: Optional[str] = None
+    is_recognized: Optional[bool] = None
+    website: Optional[str] = None
+    entrance_exams: Optional[str] = None
+    lateral_entry: Optional[bool] = None
+    eligibility_notes: Optional[str] = None
+    admission_url: Optional[str] = None
 
 
 class CollegeResponse(CollegeBase):
@@ -61,6 +106,17 @@ class CollegeResponse(CollegeBase):
 class CollegeListResponse(BaseModel):
     count: int
     data: list[CollegeResponse]
+
+
+class SemanticCollegeHit(CollegeResponse):
+    semantic_score: float = 0.0
+
+
+class PaginatedSemanticColleges(BaseModel):
+    count: int
+    query: str
+    provider: str
+    data: list[SemanticCollegeHit]
 
 
 # --- AUTH / USER SCHEMAS ---

@@ -59,7 +59,7 @@ def _add_sample_data(db):
 
 
 def test_scholarships_empty_list(client):
-    response = client.get("/scholarships")
+    response = client.get("/api/v1/scholarships")
     assert response.status_code == 200
     assert response.json() == {"count": 0, "data": []}
 
@@ -67,25 +67,25 @@ def test_scholarships_empty_list(client):
 def test_scholarship_filters(client, db_session):
     _add_sample_data(db_session)
 
-    all_active = client.get("/scholarships")
+    all_active = client.get("/api/v1/scholarships")
     assert all_active.status_code == 200
     assert all_active.json()["count"] == 2  # inactive one excluded by default
 
-    by_state = client.get("/scholarships", params={"state": "Gujarat"})
+    by_state = client.get("/api/v1/scholarships", params={"state": "Gujarat"})
     assert by_state.json()["count"] == 2  # Gujarat-specific + All India schemes
     titles = {item["title"] for item in by_state.json()["data"]}
     assert titles == {"SC Post Matric", "Gujarat OBC Scheme"}
 
-    by_category = client.get("/scholarships", params={"category": "SC"})
+    by_category = client.get("/api/v1/scholarships", params={"category": "SC"})
     assert by_category.json()["count"] == 1
 
-    by_education = client.get("/scholarships", params={"education_level": "UG"})
+    by_education = client.get("/api/v1/scholarships", params={"education_level": "UG"})
     assert by_education.json()["count"] == 0  # inactive -> filtered out
 
-    by_income = client.get("/scholarships", params={"max_income": 300000})
+    by_income = client.get("/api/v1/scholarships", params={"max_income": 300000})
     assert by_income.json()["count"] == 1
 
-    include_inactive = client.get("/scholarships", params={"active_only": "false"})
+    include_inactive = client.get("/api/v1/scholarships", params={"active_only": "false"})
     assert include_inactive.json()["count"] == 3
 
 
@@ -97,20 +97,20 @@ def test_get_scholarship_by_id_not_found(client):
 def test_college_filters(client, db_session):
     _add_sample_data(db_session)
 
-    all_colleges = client.get("/colleges")
+    all_colleges = client.get("/api/v1/colleges")
     assert all_colleges.json()["count"] == 2
 
-    by_city = client.get("/colleges", params={"city": "Surat"})
+    by_city = client.get("/api/v1/colleges", params={"city": "Surat"})
     assert by_city.json()["count"] == 1
     assert by_city.json()["data"][0]["name"] == "SVNIT"
 
-    recognized = client.get("/colleges", params={"recognized_only": "true"})
+    recognized = client.get("/api/v1/colleges", params={"recognized_only": "true"})
     assert recognized.json()["count"] == 1
 
 
 def test_register_login_me_flow(client):
     register = client.post(
-        "/auth/register",
+        "/api/v1/auth/register",
         json={
             "email": "student@example.com",
             "password": "securepass123",
@@ -121,24 +121,24 @@ def test_register_login_me_flow(client):
     assert register.json()["email"] == "student@example.com"
 
     login = client.post(
-        "/auth/login",
+        "/api/v1/auth/login",
         data={"username": "student@example.com", "password": "securepass123"},
     )
     assert login.status_code == 200
     token = login.json()["access_token"]
 
-    me = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
     assert me.json()["email"] == "student@example.com"
 
 
 def test_login_wrong_password(client):
     client.post(
-        "/auth/register",
+        "/api/v1/auth/register",
         json={"email": "a@example.com", "password": "securepass123"},
     )
     response = client.post(
-        "/auth/login",
+        "/api/v1/auth/login",
         data={"username": "a@example.com", "password": "wrongpass"},
     )
     assert response.status_code == 401
@@ -146,6 +146,6 @@ def test_login_wrong_password(client):
 
 def test_me_rejects_invalid_token(client):
     response = client.get(
-        "/auth/me", headers={"Authorization": "Bearer not-a-valid-token"}
+        "/api/v1/auth/me", headers={"Authorization": "Bearer not-a-valid-token"}
     )
     assert response.status_code == 401

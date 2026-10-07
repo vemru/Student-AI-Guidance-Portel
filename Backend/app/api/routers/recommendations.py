@@ -1,3 +1,11 @@
+"""
+Recommendation & AI Guidance API Router.
+
+Endpoints:
+- POST /recommendations          → Ranked scholarship matches for a student profile
+- POST /recommendations/guidance → AI-powered personalised student guidance
+"""
+
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -7,15 +15,20 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_db
 from app.db import models
 from app.services.ai_guidance import generate_guidance
-from app.services.recommendation import StudentProfile, get_recommendations
+from app.services.recommendation import (
+    StudentProfile,
+    get_recommendations,
+)
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
 
+# ---------------------------------------------------------------------------
 # Request / Response schemas
+# ---------------------------------------------------------------------------
 
 class StudentProfileInput(BaseModel):
-    """Student profile fields for personalized recommendation lookup."""
+    """The student fills in these fields to get personalised results."""
     state: str = Field(..., examples=["Gujarat"], description="Domicile state")
     category: str = Field(..., examples=["OBC"], description="SC / ST / OBC / General / EWS / Minority")
     education_level: str = Field(..., examples=["Diploma"], description="Diploma / UG / PG / Class 11-12")
@@ -51,13 +64,13 @@ class RecommendationResponse(BaseModel):
 
 
 class GuidanceRequest(BaseModel):
-    """Student profile combined with a free-text question."""
+    """Student profile plus a free-text question."""
     profile: StudentProfileInput
     question: str = Field(
         ...,
         min_length=5,
         examples=["Which scholarships should I apply for first?"],
-        description="The student's question or topic requiring guidance",
+        description="The student's question or topic they need guidance on",
     )
 
 
@@ -68,7 +81,9 @@ class GuidanceResponse(BaseModel):
     top_matches_used: int
 
 
+# ---------------------------------------------------------------------------
 # Endpoints
+# ---------------------------------------------------------------------------
 
 @router.post("", response_model=RecommendationResponse, summary="Get scholarship recommendations")
 def recommend_scholarships(
@@ -77,6 +92,11 @@ def recommend_scholarships(
     top_n: Optional[int] = Query(None, ge=1, le=50, description="Limit results to top N"),
     db: Session = Depends(get_db),
 ):
+    """
+    Accepts a student profile and returns all active scholarships ranked by
+    match score.  Each result includes a per-criterion eligibility breakdown
+    and actionable tips.
+    """
     profile = StudentProfile(
         state=payload.state,
         category=payload.category,
@@ -129,6 +149,21 @@ async def get_ai_guidance(
     payload: GuidanceRequest,
     db: Session = Depends(get_db),
 ):
+    """
+    Sends the student's profile and question to the AI guidance engine.
+    Returns a detailed, personalised response with scholarship advice,
+    career tips, and next steps.
+
+    Retrieval is eligible-first: rule-scored matches are ranked with
+    eligible scholarships before partial ones, then boosted by semantic
+    similarity to the question. Only the question text is sent to the
+    embedding API (never income/category/PWD on the free tier).
+    """
+    import asyncio
+
+    from app.core.config import settings
+    from app.services import embeddings as emb
+
     profile = StudentProfile(
         state=payload.profile.state,
         category=payload.profile.category,
@@ -138,11 +173,53 @@ async def get_ai_guidance(
         is_pwd=payload.profile.is_pwd,
     )
 
-    # Fetch top matches to populate AI prompt context
+    # Full rule-ranked list (not top-5) so eligible-first rerank sees all.
     all_scholarships = db.query(models.Scholarship).all()
-    matches = get_recommendations(profile, all_scholarships, top_n=5)
+    rule_matches = get_recommendations(profile, all_scholarships)
+    by_id = {m.scholarship_id: m for m in rule_matches}
 
-    result = await generate_guidance(profile, payload.question, matches)
+    # Semantic boost (best-effort; None -> pure rule order).
+    try:
+        qvec = await asyncio.to_thread(emb.embed_query, payload.question)
+    except Exception:  # noqa: BLE001
+        qvec = None
+
+    if qvec:
+        scored: list[tuple[tuple, object]] = []
+        for s in all_scholarships:
+            m = by_id.get(s.id)
+            if not m:
+                continue
+            vec = getattr(s, "embedding", None)
+            sem = emb.cosine_similarity(qvec, vec) if vec and len(vec) == settings.embed_dim else 0.0
+            combined = m.match_score + sem * 10.0
+            # Eligible first, then combined score. Ineligible SC-only / PWD-only
+            # schemes can never outrank an eligible one via semantics.
+            scored.append(((0 if m.eligible else 1, -combined), m))
+        scored.sort(key=lambda t: t[0])
+        matches = [m for _, m in scored[:5]]
+    else:
+        matches = rule_matches[:5]
+
+    # College retrieval for college-flavoured questions (top-3, semantic).
+    top_colleges: list = []
+    try:
+        colleges = db.query(models.College).limit(200).all()
+        if qvec:
+            cscored = []
+            for c in colleges:
+                vec = getattr(c, "embedding", None)
+                if not vec or len(vec) != settings.embed_dim:
+                    continue
+                cscored.append((emb.cosine_similarity(qvec, vec), c))
+            cscored.sort(key=lambda t: t[0], reverse=True)
+            top_colleges = [c for _, c in cscored[:3]]
+        else:
+            top_colleges = [c for c in colleges if c.state == profile.state][:3]
+    except Exception:  # noqa: BLE001
+        top_colleges = []
+
+    result = await generate_guidance(profile, payload.question, matches, top_colleges)
 
     return GuidanceResponse(
         response=result["response"],
@@ -150,4 +227,3 @@ async def get_ai_guidance(
         provider=result["provider"],
         top_matches_used=len(matches),
     )
-
