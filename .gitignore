@@ -32,3 +32,9 @@ ENV/
 build/
 dist/
 *.egg-info/
+
+# Local dev agent instructions (not part of repo)
+CLAUDE.md
+claude.md
+AGENTS.md
+agents.md
