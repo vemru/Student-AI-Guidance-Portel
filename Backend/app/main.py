@@ -4,7 +4,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routers import auth, users, scholarships, colleges, recommendations, external
+from app.api.routers import (
+    auth,
+    users,
+    scholarships,
+    colleges,
+    recommendations,
+    external,
+    student_context,
+    counsellor,
+)
 from app.core.config import settings
 from app.core.middleware import RequestLoggingMiddleware, SecurityHeadersMiddleware
 from app.db.database import engine
@@ -35,6 +44,8 @@ app.add_middleware(
 app.include_router(scholarships.router, prefix=settings.api_v1_prefix)
 app.include_router(colleges.router, prefix=settings.api_v1_prefix)
 app.include_router(recommendations.router, prefix=settings.api_v1_prefix)
+app.include_router(student_context.router, prefix=settings.api_v1_prefix)
+app.include_router(counsellor.router, prefix=settings.api_v1_prefix)
 app.include_router(external.router, prefix=settings.api_v1_prefix)
 app.include_router(auth.router, prefix=settings.api_v1_prefix)
 app.include_router(users.router, prefix=settings.api_v1_prefix)

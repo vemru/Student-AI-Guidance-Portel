@@ -73,3 +73,71 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     saved_scholarships = relationship("Scholarship", secondary=user_scholarships, backref="saved_by_users")
+
+    student_profile = relationship(
+        "StudentProfile",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        single_parent=True,
+    )
+    student_preferences = relationship(
+        "StudentPreferences",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        single_parent=True,
+    )
+
+
+class StudentProfile(Base):
+    """Editable student-side profile (DATA_MODEL.md: student_profiles).
+
+    One row per user; sensitive fields are optional and used only for
+    eligibility calculations that need them. ``None`` means "not stated":
+    eligibility must treat it as unknown, never as a permissive default.
+    """
+
+    __tablename__ = "student_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    education_level = Column(String(100), nullable=True)
+    current_branch = Column(String(150), nullable=True)
+    marks_percent = Column(Float, nullable=True)
+    family_income = Column(Integer, nullable=True)
+    domicile_state = Column(String(100), nullable=True)
+    category = Column(String(100), nullable=True)
+    is_pwd = Column(Boolean, nullable=True)          # None = not stated, not "no"
+    entrance_exam_status = Column(JSON, nullable=True)   # [{"exam": str, "status": str}]
+    documents_available = Column(JSON, nullable=True)    # [document kind]
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    user = relationship("User", back_populates="student_profile")
+
+
+class StudentPreferences(Base):
+    """Ranking preferences (DATA_MODEL.md: student_preferences).
+
+    Preferences reorder viable options; they never alter a hard eligibility
+    finding.
+    """
+
+    __tablename__ = "student_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    budget_limit = Column(Integer, nullable=True)
+    preferred_states = Column(JSON, nullable=True)
+    preferred_branches = Column(JSON, nullable=True)
+    career_goal = Column(String(255), nullable=True)
+    hostel_required = Column(Boolean, nullable=True)
+    college_types = Column(JSON, nullable=True)
+    risk_sensitivity = Column(String(20), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    user = relationship("User", back_populates="student_preferences")

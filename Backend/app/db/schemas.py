@@ -1,6 +1,7 @@
-from typing import Optional
+from datetime import datetime
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
 # --- SCHOLARSHIP SCHEMAS ---
@@ -150,3 +151,82 @@ class Token(BaseModel):
 
 class TokenPayload(BaseModel):
     sub: Optional[str] = None
+
+
+# --- STUDENT PROFILE / PREFERENCES SCHEMAS ---
+#
+# Structured vocabularies live here so both validation and documentation come
+# from one place. Extending a vocabulary is a one-line change; free prose is
+# deliberately not accepted (DATA_MODEL.md: "structured list/status, not free
+# prose", "structured checklist").
+
+ExamStatus = Literal["planned", "appeared", "passed", "not_appeared"]
+DocumentKind = Literal[
+    "income_certificate",
+    "caste_certificate",
+    "domicile_certificate",
+    "marksheet",
+    "bonafide_certificate",
+    "disability_certificate",
+    "aadhaar",
+]
+CollegeType = Literal["government", "private", "aided"]
+RiskSensitivity = Literal["low", "medium", "high"]
+
+ShortText = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+class EntranceExamStatus(BaseModel):
+    """Structured entrance-exam state: which exam, and how far the student got."""
+
+    exam: ShortText = Field(examples=["GUJCET"])
+    status: ExamStatus = Field(examples=["appeared"])
+
+
+class StudentProfileUpsert(BaseModel):
+    """Full profile payload. Every field is optional and `null`/omitted means
+    "not stated" — eligibility treats it as unknown, never as a pass.
+
+    `extra="forbid"`: PUT is a full replace, so an unknown key must 422 rather
+    than be ignored while the field the student meant is cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    education_level: Optional[str] = Field(None, max_length=100, examples=["Diploma"])
+    current_branch: Optional[str] = Field(None, max_length=150, examples=["Computer Engineering"])
+    marks_percent: Optional[float] = Field(None, ge=0, le=100, examples=[72.5])
+    family_income: Optional[int] = Field(None, ge=0, examples=[400000])
+    domicile_state: Optional[str] = Field(None, max_length=100, examples=["Gujarat"])
+    category: Optional[str] = Field(None, max_length=100, examples=["OBC"])
+    is_pwd: Optional[bool] = None
+    entrance_exam_status: Optional[list[EntranceExamStatus]] = None
+    documents_available: Optional[list[DocumentKind]] = None
+
+
+class StudentProfileRead(StudentProfileUpsert):
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StudentPreferencesUpsert(BaseModel):
+    """Ranking-only preferences; they never change an eligibility status.
+
+    `extra="forbid"` for the same reason as the profile: a misspelled key must
+    be rejected, not silently dropped from a full-replace payload."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    budget_limit: Optional[int] = Field(None, ge=0, examples=[100000])
+    preferred_states: Optional[list[ShortText]] = None
+    preferred_branches: Optional[list[ShortText]] = None
+    career_goal: Optional[str] = Field(None, max_length=255)
+    hostel_required: Optional[bool] = None
+    college_types: Optional[list[CollegeType]] = None
+    risk_sensitivity: Optional[RiskSensitivity] = None
+
+
+class StudentPreferencesRead(StudentPreferencesUpsert):
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)

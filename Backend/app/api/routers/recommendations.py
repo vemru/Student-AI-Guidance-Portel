@@ -41,6 +41,8 @@ class CriterionDetail(BaseModel):
     name: str
     eligible: bool
     reason: str
+    status: str = Field("insufficient_verified_data", description="eligible / potentially_eligible / not_eligible / insufficient_verified_data")
+    missing_inputs: list[str] = Field(default_factory=list, description="Inputs needed to decide this criterion")
 
 
 class ScholarshipMatchResponse(BaseModel):
@@ -52,6 +54,7 @@ class ScholarshipMatchResponse(BaseModel):
     apply_link: Optional[str] = None
     match_score: float
     eligible: bool
+    status: str = Field("insufficient_verified_data", description="Overall eligibility status")
     criteria: list[CriterionDetail]
     tips: list[str]
 
@@ -60,6 +63,7 @@ class RecommendationResponse(BaseModel):
     student_summary: str
     total_scholarships_scanned: int
     eligible_count: int
+    status_counts: dict[str, int] = Field(default_factory=dict, description="Result counts per status")
     results: list[ScholarshipMatchResponse]
 
 
@@ -88,14 +92,19 @@ class GuidanceResponse(BaseModel):
 @router.post("", response_model=RecommendationResponse, summary="Get scholarship recommendations")
 def recommend_scholarships(
     payload: StudentProfileInput,
-    eligible_only: bool = Query(False, description="Return only fully eligible scholarships"),
+    eligible_only: bool = Query(False, description="Return only decided-eligible scholarships"),
     top_n: Optional[int] = Query(None, ge=1, le=50, description="Limit results to top N"),
     db: Session = Depends(get_db),
 ):
     """
     Accepts a student profile and returns all active scholarships ranked by
-    match score.  Each result includes a per-criterion eligibility breakdown
-    and actionable tips.
+    eligibility status and match score.  Each result includes a per-criterion
+    eligibility breakdown with its own status, and actionable tips.
+
+    `eligible` is true only when every criterion could be decided and passed.
+    A scholarship whose criteria need data the profile does not provide is
+    reported as `potentially_eligible` or `insufficient_verified_data` with
+    the missing inputs listed — never as one the student can apply for.
     """
     profile = StudentProfile(
         state=payload.state,
@@ -115,6 +124,10 @@ def recommend_scholarships(
 
     eligible_count = sum(1 for m in matches if m.eligible)
 
+    status_counts: dict[str, int] = {}
+    for match in matches:
+        status_counts[match.status] = status_counts.get(match.status, 0) + 1
+
     income_str = f"₹{payload.family_income:,}/yr" if payload.family_income else "not provided"
     summary = (
         f"{payload.education_level} student from {payload.state}, "
@@ -126,6 +139,7 @@ def recommend_scholarships(
         student_summary=summary,
         total_scholarships_scanned=len(all_scholarships),
         eligible_count=eligible_count,
+        status_counts=status_counts,
         results=[
             ScholarshipMatchResponse(
                 scholarship_id=m.scholarship_id,
@@ -136,6 +150,7 @@ def recommend_scholarships(
                 apply_link=m.apply_link,
                 match_score=m.match_score,
                 eligible=m.eligible,
+                status=m.status,
                 criteria=[CriterionDetail(**c) for c in m.criteria],
                 tips=m.tips,
             )
