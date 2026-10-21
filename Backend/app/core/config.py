@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,13 +7,33 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     # In Docker this is injected by docker-compose (host "db").
-    # Locally it falls back to your local PostgreSQL instance.
-    database_url: str = "postgresql://postgres:i-love-modiji@localhost:5432/scholarship_db"
+    # Locally it is loaded from .env. Fail closed: no default fallback.
+    database_url: str
 
     # --- Security / JWT ---
-    secret_key: str = "change-this-secret-key-in-production"
+    # Fail closed: must be provided, at least 32 characters, and not a placeholder.
+    secret_key: str
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("DATABASE_URL must be provided and non-empty")
+        return v.strip()
+
+    @field_validator("secret_key")
+    @classmethod
+    def validate_secret_key(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("SECRET_KEY must be provided and non-empty")
+        stripped = v.strip()
+        if len(stripped) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters long")
+        if stripped.startswith("replace-"):
+            raise ValueError("SECRET_KEY must not be a placeholder starting with 'replace-'")
+        return stripped
 
     # --- AI Guidance (Google Gemini) ---
     gemini_api_key: str = ""  # Set in .env; empty = template fallback

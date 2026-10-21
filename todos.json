@@ -58,24 +58,6 @@
       "priority": "high",
       "text": "Government portals (NSP, Digital Gujarat, MahaDBT) block scraping and provide no public APIs. Current implementation loads static JSON (real_data.json). Replace with real integration when official APIs become available.",
       "context": "fetch_gov_api_data() — implementation strategy"
-    },
-    {
-      "id": "T-007",
-      "file": "Backend/app/core/config.py",
-      "line": 13,
-      "type": "SECURITY",
-      "priority": "critical",
-      "text": "SECRET_KEY default 'change-this-secret-key-in-production' must be replaced with a cryptographically secure random value before any production deployment. Inject via environment variable or secrets manager.",
-      "context": "Settings.secret_key"
-    },
-    {
-      "id": "T-008",
-      "file": "Backend/app/core/config.py",
-      "line": 10,
-      "type": "SECURITY",
-      "priority": "critical",
-      "text": "Default DATABASE_URL contains a hardcoded password. Must be injected via environment variable in all deployment environments.",
-      "context": "Settings.database_url"
     }
   ]
 }
