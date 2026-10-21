@@ -35,10 +35,12 @@ def _build_prompt(
 ) -> str:
     scholarship_block = ""
     for i, m in enumerate(top_matches[:5], 1):
+        apply_str = f", Apply Link: {m.apply_link}" if m.apply_link else ""
         scholarship_block += (
             f"  {i}. {m.title} (Provider: {m.provider or 'N/A'}, "
-            f"Amount: {m.amount or 'N/A'}, Deadline: {m.deadline or 'N/A'}, "
-            f"Match: {m.match_score}%, Eligible: {m.eligible})\n"
+            f"Amount: {m.amount or 'N/A'}, Deadline: {m.deadline or 'N/A'}"
+            f"{apply_str}, "
+            f"Match Score: {m.match_score}%, Status: {m.status})\n"
         )
     if not scholarship_block:
         scholarship_block = "  (No matching scholarships found in the database)\n"
@@ -51,26 +53,18 @@ def _build_prompt(
         courses = getattr(c, "courses_offered", "") or ""
         notes = getattr(c, "eligibility_notes", "") or ""
         lateral = getattr(c, "lateral_entry", False)
+        website = getattr(c, "website", "") or ""
+        site_str = f", Website: {website}" if website else ""
         college_block += (
-            f"  {i}. {name} ({city}, {state}) — Courses: {courses}; "
+            f"  {i}. {name} ({city}, {state}{site_str}) — Courses: {courses}; "
             f"Lateral entry: {'yes' if lateral else 'no'}; Notes: {notes[:300]}\n"
         )
     if not college_block:
         college_block = "  (No college entries retrieved for this question)\n"
 
-    income_str = f"₹{profile.family_income:,} per year" if profile.family_income is not None else "not provided"
-
     prompt = f"""You are a friendly and knowledgeable AI Student Guidance Counselor for an Indian scholarship & college portal.
 
-## Student Profile
-- State / Domicile: {profile.state}
-- Category: {profile.category}
-- Education Level: {profile.education_level}
-- Academic Marks: {profile.marks_percent}%
-- Annual Family Income: {income_str}
-- Person with Disability (PWD): {'Yes' if profile.is_pwd else 'No'}
-
-## Top Matching Scholarships from Our Database
+## Evaluated Scholarships from Our Database
 {scholarship_block}
 
 ## Relevant Colleges from Our Directory
@@ -80,13 +74,11 @@ def _build_prompt(
 {question}
 
 ## Instructions
-1. Answer the student's question directly, referencing their profile and the matching scholarships above.
+1. Answer the student's question directly, referencing the pre-evaluated scholarships and colleges above.
 2. Provide actionable, step-by-step advice.
-3. Mention specific deadlines and amounts where relevant.
-4. If the student asks about career guidance or college selection, give advice tailored to their education level and state.
-5. Only recommend a college when its courses / notes support the student's
-   education level. Never recommend a college whose notes explicitly exclude
-   them (e.g. "no diploma lateral entry") — embeddings miss negation, rules win.
+3. Mention specific deadlines, amounts, and official application links where relevant.
+4. Crucial rule: Only scholarships with Status: 'eligible' may be recommended as schemes the student can apply for. Any scheme with Status 'potentially_eligible', 'not_eligible', or 'insufficient_verified_data' must NEVER be phrased as 'you can apply' or confirmed as an option. Clearly explain that more information or verified criteria are required before applying.
+5. Only recommend a college when its courses / notes support the student's path. Never recommend a college whose notes explicitly exclude them.
 6. Be encouraging, practical, and specific to the Indian education system.
 7. Keep the response concise but thorough (300-500 words).
 8. Use simple language — the student may not be fluent in English.

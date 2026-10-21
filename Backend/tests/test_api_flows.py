@@ -273,3 +273,66 @@ def test_external_sync_twice_second_adds_nothing(client, db_session):
     details = second.json()["details"]
     assert details["new_scholarships_synced"] == 0
     assert details["new_colleges_synced"] == 0
+
+
+def test_build_prompt_omits_sensitive_profile_data():
+    from app.services.ai_guidance import _build_prompt
+    from app.services.recommendation import ScholarshipMatch, StudentProfile
+
+    profile = StudentProfile(
+        state="Karnataka",
+        category="CategorySentinelVal",
+        education_level="UG",
+        marks_percent=87.123,
+        family_income=271828,
+        is_pwd=True,
+        gender="GenderSentinelVal",
+    )
+    matches = [
+        ScholarshipMatch(
+            scholarship_id=1,
+            title="General Merit Scholarship",
+            provider="Govt Agency",
+            amount="₹50,000",
+            deadline="2026-12-31",
+            apply_link="https://scholarships.gov.in/apply",
+            match_score=100.0,
+            eligible=True,
+            status="eligible",
+        ),
+        ScholarshipMatch(
+            scholarship_id=2,
+            title="State Research Grant",
+            provider="State Dept",
+            amount="₹25,000",
+            deadline="2026-11-30",
+            apply_link="https://state.gov.in/grant",
+            match_score=75.0,
+            eligible=False,
+            status="potentially_eligible",
+        ),
+    ]
+
+    prompt = _build_prompt(
+        profile=profile,
+        question="How do I apply?",
+        top_matches=matches,
+    )
+
+    # Sentinel profile values must never appear in prompt
+    assert "271828" not in prompt
+    assert "87.123" not in prompt
+    assert "CategorySentinelVal" not in prompt
+    assert "GenderSentinelVal" not in prompt
+
+    # Profile block header and sensitive labels must never appear
+    assert "## Student Profile" not in prompt
+    assert "Annual Family Income" not in prompt
+    assert "Academic Marks" not in prompt
+
+    # Status strings, scheme details, citations, and guidance rules must appear
+    assert "Status: eligible" in prompt
+    assert "Status: potentially_eligible" in prompt
+    assert "General Merit Scholarship" in prompt
+    assert "https://scholarships.gov.in/apply" in prompt
+    assert "must NEVER be phrased as 'you can apply'" in prompt
