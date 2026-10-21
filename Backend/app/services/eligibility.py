@@ -1,39 +1,24 @@
-"""Deterministic eligibility module.
+"""Deterministic scholarship and pathway eligibility engine.
 
-Interface: ``evaluate(profile, opportunity) -> EligibilityAssessment``
+Four outcomes per criterion and overall (PRD):
+- ``eligible``: every required criterion could be evaluated and passed.
+- ``potentially_eligible``: all evaluated criteria passed, but at least one
+  non-gate input is missing (the student can apply once they supply it).
+- ``not_eligible``: at least one criterion definitely failed.
+- ``insufficient_verified_data``: crucial profile or scheme data is missing
+  at a gate (state, category, education level, PWD status, or gender when
+  restricted).
 
-Hard rules (planning-files/PRD.md, ARCHITECTURE.md, THREAT_MODEL.md):
-
-- Only a structured comparison of stored opportunity fields against stated
-  profile values decides a status. Semantic similarity, embeddings and LLM
-  output never participate in a decision.
-- A missing input is never a pass. That criterion returns
-  ``insufficient_verified_data``, and the overall assessment can then be no
-  better than ``potentially_eligible`` — or ``insufficient_verified_data``
-  when the undecidable criterion is a gate that decides whether the scheme
-  applies to the student at all (domicile state, category, education level,
-  PWD-only, gender), or when the gap is in the scheme's own unrecorded rule
-  (``scheme.*`` missing inputs), which is not the student's to close.
-- Fields the opportunity record itself does not state are also unknown, never
-  a permissive default.
-- A stated value is only comparable through the controlled vocabularies below
-  (``_EDUCATION_LEVEL_ALIASES``, ``_CATEGORY_ALIASES``, ``_GENDER_ALIASES``).
-  Exact matches on those tables are deterministic comparisons; vocabulary that
-  is not recognised is a data gap (``insufficient_verified_data``), never a
-  decided failure.
-
-The criterion registry (``_CRITERION_CHECKS``) is the extension seam:
-admission-pathway criteria derived from ``education_pathways.requirements_json``
-(DATA_MODEL.md) are appended as further check functions without touching the
-status logic below. Each assessment carries its own ``weight`` and ``gate``
-flag, so appending a criterion needs no edit to ``evaluate`` or its scoring.
+THREAT_MODEL.md: deterministic checks only. Semantic similarity and language
+models may rank or explain, but they must NEVER decide an eligibility
+verdict.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 
 class EligibilityStatus(str, Enum):
@@ -45,7 +30,7 @@ class EligibilityStatus(str, Enum):
 
 @dataclass
 class StudentProfile:
-    """Student-side eligibility inputs.
+    """Inputs to eligibility evaluation.
 
     Every field is optional: ``None`` means "not stated", which is deliberately
     different from a stated ``0`` or ``False``. The legacy recommendation API
@@ -83,6 +68,7 @@ class CriterionAssessment:
     reason: str
     missing_inputs: list[str] = field(default_factory=list)
     gate: bool = False
+    is_verified: bool = False
 
     @property
     def eligible(self) -> bool:
@@ -118,16 +104,21 @@ class EligibilityAssessment:
 
 # --- criterion result constructors -----------------------------------------
 
-def _pass_(name: str, weight: float, reason: str) -> CriterionAssessment:
-    return CriterionAssessment(name, EligibilityStatus.ELIGIBLE, weight, reason)
+def _pass_(name: str, weight: float, reason: str, is_verified: bool = False) -> CriterionAssessment:
+    return CriterionAssessment(name, EligibilityStatus.ELIGIBLE, weight, reason, is_verified=is_verified)
 
 
-def _fail(name: str, weight: float, reason: str) -> CriterionAssessment:
-    return CriterionAssessment(name, EligibilityStatus.NOT_ELIGIBLE, weight, reason)
+def _fail(name: str, weight: float, reason: str, is_verified: bool = False) -> CriterionAssessment:
+    return CriterionAssessment(name, EligibilityStatus.NOT_ELIGIBLE, weight, reason, is_verified=is_verified)
 
 
 def _unknown(
-    name: str, weight: float, reason: str, *missing_inputs: str, gate: bool = False
+    name: str,
+    weight: float,
+    reason: str,
+    *missing_inputs: str,
+    gate: bool = False,
+    is_verified: bool = False,
 ) -> CriterionAssessment:
     return CriterionAssessment(
         name=name,
@@ -136,7 +127,15 @@ def _unknown(
         reason=reason,
         missing_inputs=list(missing_inputs),
         gate=gate,
+        is_verified=is_verified,
     )
+
+
+def _is_ver(scheme: Any, key: str) -> bool:
+    checker = getattr(scheme, "is_field_verified", None)
+    if callable(checker):
+        return bool(checker(key))
+    return False
 
 
 def _norm(value: Any) -> Optional[str]:
@@ -151,11 +150,8 @@ def _rupees(amount: int) -> str:
     return f"₹{amount:,}"
 
 
-# --- controlled vocabularies (extension point, not policy) ------------------
-# A stated education level or category is recognised only by an exact match on
-# these alias tables. The tables are deliberately closed: values outside them
-# are a data gap for the student to clarify, never a fabricated decision.
-# Extend these tables when new canonical terms enter the dataset vocabulary.
+# Controlled vocabularies: aliases map user-entered and crawled spellings
+# down to the canonical token used for comparisons.
 
 _EDUCATION_LEVEL_ALIASES: dict[str, str] = {
     # Class 9-10 / secondary
@@ -251,40 +247,43 @@ def _split_tokens(value: str) -> list[str]:
 
 def _check_state(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 20.0
+    is_ver = _is_ver(scheme, "state")
     scheme_state = _norm(getattr(scheme, "state", None))
     if scheme_state is None:
         return _unknown(
             "State", weight, "The scheme record does not state a domicile requirement",
-            "scheme.state", gate=True,
+            "scheme.state", gate=True, is_verified=is_ver,
         )
-    if scheme_state == "all india":
-        return _pass_("State", weight, "Available across all states (All India)")
+    if scheme_state in ("all india", "all"):
+        return _pass_("State", weight, "Available across all states (All India)", is_verified=is_ver)
 
     profile_state = _norm(profile.state)
     if profile_state is None:
         return _unknown(
             "State", weight,
             f"Restricted to {getattr(scheme, 'state')} — your domicile state is not stated",
-            "state", gate=True,
+            "state", gate=True, is_verified=is_ver,
         )
     if scheme_state == profile_state:
-        return _pass_("State", weight, f"Open to your state ({profile.state})")
+        return _pass_("State", weight, f"Open to your state ({profile.state})", is_verified=is_ver)
     return _fail(
-        "State", weight, f"Restricted to {getattr(scheme, 'state')} — you are from {profile.state}"
+        "State", weight, f"Restricted to {getattr(scheme, 'state')} — you are from {profile.state}",
+        is_verified=is_ver,
     )
 
 
 def _check_category(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 20.0
+    is_ver = _is_ver(scheme, "category")
     raw_scheme = getattr(scheme, "category", None)
     scheme_category = _norm(raw_scheme)
     if scheme_category is None:
         return _unknown(
             "Category", weight, "The scheme record does not state a category requirement",
-            "scheme.category", gate=True,
+            "scheme.category", gate=True, is_verified=is_ver,
         )
     if scheme_category == "all":
-        return _pass_("Category", weight, "Open to all categories")
+        return _pass_("Category", weight, "Open to all categories", is_verified=is_ver)
 
     scheme_tokens = _split_tokens(scheme_category)
     scheme_known = {
@@ -299,7 +298,7 @@ def _check_category(profile: StudentProfile, scheme: Any) -> CriterionAssessment
         return _unknown(
             "Category", weight,
             f"Reserved for {raw_scheme} — your category is not stated",
-            "category", gate=True,
+            "category", gate=True, is_verified=is_ver,
         )
     student_known = _CATEGORY_ALIASES.get(profile_category)
     if student_known is None:
@@ -307,34 +306,37 @@ def _check_category(profile: StudentProfile, scheme: Any) -> CriterionAssessment
             "Category", weight,
             f"'{profile.category}' is not a category this tool can confirm against "
             f"{raw_scheme} — check how it is recorded",
-            "category", gate=True,
+            "category", gate=True, is_verified=is_ver,
         )
     if student_known in scheme_known:
         return _pass_(
-            "Category", weight, f"Your category ({profile.category}) is covered by {raw_scheme}"
+            "Category", weight, f"Your category ({profile.category}) is covered by {raw_scheme}",
+            is_verified=is_ver,
         )
     if scheme_unrecognised:
         return _unknown(
             "Category", weight,
             f"The scheme record states category '{raw_scheme}' — part of it is not a "
             "category this tool can confirm",
-            "scheme.category", gate=True,
+            "scheme.category", gate=True, is_verified=is_ver,
         )
     return _fail(
         "Category", weight,
         f"Reserved for {raw_scheme} — you are {profile.category}",
+        is_verified=is_ver,
     )
 
 
 def _check_education(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 20.0
+    is_ver = _is_ver(scheme, "education_level")
     raw_scheme = getattr(scheme, "education_level", None)
     scheme_level = _norm(raw_scheme)
     if scheme_level is None:
         return _unknown(
             "Education Level", weight,
             "The scheme record does not state an education level", "scheme.education_level",
-            gate=True,
+            gate=True, is_verified=is_ver,
         )
     scheme_known = _EDUCATION_LEVEL_ALIASES.get(scheme_level)
     if scheme_known is None:
@@ -342,7 +344,7 @@ def _check_education(profile: StudentProfile, scheme: Any) -> CriterionAssessmen
             "Education Level", weight,
             f"The scheme record states education level '{raw_scheme}', which is not a "
             "level this tool can confirm",
-            "scheme.education_level", gate=True,
+            "scheme.education_level", gate=True, is_verified=is_ver,
         )
 
     profile_level = _norm(profile.education_level)
@@ -350,7 +352,7 @@ def _check_education(profile: StudentProfile, scheme: Any) -> CriterionAssessmen
         return _unknown(
             "Education Level", weight,
             f"Requires {raw_scheme} — your education level is not stated",
-            "education_level", gate=True,
+            "education_level", gate=True, is_verified=is_ver,
         )
     student_known = _EDUCATION_LEVEL_ALIASES.get(profile_level)
     if student_known is None:
@@ -358,27 +360,39 @@ def _check_education(profile: StudentProfile, scheme: Any) -> CriterionAssessmen
             "Education Level", weight,
             f"'{profile.education_level}' is not a level this tool can confirm against "
             f"{raw_scheme} — check how it is recorded",
-            "education_level", gate=True,
+            "education_level", gate=True, is_verified=is_ver,
         )
     if scheme_known == student_known:
         return _pass_(
-            "Education Level", weight, f"Matches your education level ({profile.education_level})"
+            "Education Level", weight, f"Matches your education level ({profile.education_level})",
+            is_verified=is_ver,
         )
     return _fail(
         "Education Level", weight,
         f"Requires {raw_scheme} — you are in "
         f"{profile.education_level}",
+        is_verified=is_ver,
     )
 
 
 def _check_income(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 15.0
     ceiling = getattr(scheme, "max_family_income", None)
+    is_ver = _is_ver(scheme, "max_family_income")
+
+    if ceiling == "unlimited":
+        return _pass_(
+            "Family Income", weight,
+            "Official rules confirm no family income limit",
+            is_verified=is_ver,
+        )
+
     if ceiling is None:
         return _pass_(
             "Family Income", weight,
             "The scheme record does not state an income limit — confirm the ceiling with "
             "the scheme's listing",
+            is_verified=False,
         )
 
     if profile.family_income is None:
@@ -386,6 +400,7 @@ def _check_income(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
             "Family Income", weight,
             f"Income limit is {_rupees(ceiling)} — your family income is not stated",
             "family_income",
+            is_verified=is_ver,
         )
     if profile.family_income <= ceiling:
         headroom = ceiling - profile.family_income
@@ -393,28 +408,31 @@ def _check_income(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
             "Family Income", weight,
             f"Your family income ({_rupees(profile.family_income)}) is within the "
             f"{_rupees(ceiling)} limit ({_rupees(headroom)} headroom)",
+            is_verified=is_ver,
         )
     return _fail(
         "Family Income", weight,
         f"Income limit is {_rupees(ceiling)} — yours is {_rupees(profile.family_income)}",
+        is_verified=is_ver,
     )
 
 
 def _check_marks(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 15.0
+    is_ver = _is_ver(scheme, "min_marks_percent")
     required = getattr(scheme, "min_marks_percent", None)
     if required is None:
         return _unknown(
             "Marks", weight, "The scheme record does not state a marks requirement",
-            "scheme.min_marks_percent",
+            "scheme.min_marks_percent", is_verified=is_ver,
         )
     if required <= 0:
-        return _pass_("Marks", weight, "No minimum marks requirement")
+        return _pass_("Marks", weight, "No minimum marks requirement", is_verified=is_ver)
 
     if profile.marks_percent is None:
         return _unknown(
             "Marks", weight, f"Requires {required}% — your marks are not stated",
-            "marks_percent",
+            "marks_percent", is_verified=is_ver,
         )
     if profile.marks_percent >= required:
         surplus = profile.marks_percent - required
@@ -422,28 +440,31 @@ def _check_marks(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
             "Marks", weight,
             f"You have {profile.marks_percent}% — requirement is {required}% "
             f"(+{surplus:.1f}% above cutoff)",
+            is_verified=is_ver,
         )
     shortfall = required - profile.marks_percent
     return _fail(
         "Marks", weight,
         f"Requires {required}% — you have {profile.marks_percent}% "
         f"({shortfall:.1f}% below cutoff)",
+        is_verified=is_ver,
     )
 
 
 def _check_pwd(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     weight = 10.0
+    is_ver = _is_ver(scheme, "pwd_only")
     if not getattr(scheme, "pwd_only", False):
-        return _pass_("PWD Status", weight, "Open to all candidates (PWD not required)")
+        return _pass_("PWD Status", weight, "Open to all candidates (PWD not required)", is_verified=is_ver)
     if profile.is_pwd is None:
         return _unknown(
             "PWD Status", weight,
             "Reserved for PWD candidates — your PWD status is not stated", "is_pwd",
-            gate=True,
+            gate=True, is_verified=is_ver,
         )
     if profile.is_pwd:
-        return _pass_("PWD Status", weight, "Reserved for PWD candidates — you qualify")
-    return _fail("PWD Status", weight, "Exclusively for PWD candidates")
+        return _pass_("PWD Status", weight, "Reserved for PWD candidates — you qualify", is_verified=is_ver)
+    return _fail("PWD Status", weight, "Exclusively for PWD candidates", is_verified=is_ver)
 
 
 def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
@@ -454,10 +475,11 @@ def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     eligibility and can make the overall status ``insufficient_verified_data``.
     """
     weight = 0.0
+    is_ver = _is_ver(scheme, "gender_eligibility")
     raw_scheme = getattr(scheme, "gender_eligibility", None)
     scheme_gender = _norm(raw_scheme)
     if scheme_gender is None or scheme_gender in {"all", "any", "open"}:
-        return _pass_("Gender", weight, "Open to all genders")
+        return _pass_("Gender", weight, "Open to all genders", is_verified=is_ver)
 
     scheme_known = _GENDER_ALIASES.get(scheme_gender)
     if scheme_known is None:
@@ -465,7 +487,7 @@ def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
             "Gender", weight,
             f"The scheme record states gender eligibility '{raw_scheme}', which is not "
             "a value this tool can confirm",
-            "scheme.gender_eligibility", gate=True,
+            "scheme.gender_eligibility", gate=True, is_verified=is_ver,
         )
 
     profile_gender = _norm(profile.gender)
@@ -473,7 +495,7 @@ def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
         return _unknown(
             "Gender", weight,
             f"Restricted to {raw_scheme} candidates — your gender is not stated",
-            "gender", gate=True,
+            "gender", gate=True, is_verified=is_ver,
         )
     student_known = _GENDER_ALIASES.get(profile_gender)
     if student_known is None:
@@ -481,15 +503,17 @@ def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
             "Gender", weight,
             f"'{profile.gender}' is not a gender this tool can confirm — check how it is "
             "recorded",
-            "gender", gate=True,
+            "gender", gate=True, is_verified=is_ver,
         )
     if student_known == scheme_known:
         return _pass_(
-            "Gender", weight, f"Matches the scheme's gender requirement ({raw_scheme})"
+            "Gender", weight, f"Matches the scheme's gender requirement ({raw_scheme})",
+            is_verified=is_ver,
         )
     return _fail(
         "Gender", weight,
         f"Restricted to {raw_scheme} candidates — your profile does not match",
+        is_verified=is_ver,
     )
 
 
@@ -519,11 +543,18 @@ def evaluate(profile: StudentProfile, opportunity: Any) -> EligibilityAssessment
 
     ``opportunity`` is duck-typed: any object exposing ``state``, ``category``,
     ``education_level``, ``min_marks_percent``, ``max_family_income``,
-    ``pwd_only`` and ``gender_eligibility`` works, which keeps this module
-    independent of the ORM.
+    ``pwd_only``, and ``gender_eligibility`` can be evaluated.
 
-    Callers own lifecycle filtering (for example ``is_active``); a passed
-    opportunity is always assessed.
+    Assessment rules:
+    - If any criterion is ``NOT_ELIGIBLE``, the assessment is ``NOT_ELIGIBLE``.
+    - Otherwise, if any *gate* criterion (state, category, education level,
+      PWD-only, gender) is undecided, the assessment is
+      ``INSUFFICIENT_VERIFIED_DATA`` (we cannot confirm the opportunity applies
+      to this student).
+    - Otherwise, if any non-gate criterion is undecided (e.g., income, marks),
+      the assessment is ``POTENTIALLY_ELIGIBLE`` (they meet every gate, and can
+      apply once the missing number is supplied).
+    - Otherwise, every criterion is ``ELIGIBLE``: assessment is ``ELIGIBLE``.
     """
     criteria = [check(profile, opportunity) for check in _CRITERION_CHECKS]
 
@@ -540,8 +571,6 @@ def evaluate(profile: StudentProfile, opportunity: Any) -> EligibilityAssessment
         c.gate or any(m.startswith("scheme.") for m in c.missing_inputs)
         for c in undecided
     ):
-        # Either we cannot tell whether the scheme applies to the student, or
-        # the scheme's own rule is unrecorded. Neither is a "maybe apply".
         status = EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
     else:
         status = EligibilityStatus.POTENTIALLY_ELIGIBLE

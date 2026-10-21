@@ -114,6 +114,7 @@ def score_scholarship(profile: StudentProfile, scholarship: Scholarship) -> Scho
             "reason": criterion.reason,
             "status": criterion.status.value,
             "missing_inputs": criterion.missing_inputs,
+            "is_verified": criterion.is_verified,
         }
         for criterion in assessment.criteria
     ]

@@ -57,6 +57,23 @@ def _record(db, **overrides):
     return ev.record_verified_fact(db, **values)
 
 
+def _record_all_eligibility_facts(db, scholarship_id, **overrides):
+    defaults = {
+        "state": "All India",
+        "education_level": "Diploma",
+        "min_marks_percent": 50.0,
+        "max_family_income": 300000,
+        "category": "All",
+        "pwd_only": False,
+        "gender_eligibility": "all",
+    }
+    defaults.update(overrides)
+    facts = {}
+    for key, val in defaults.items():
+        facts[key] = _record(db, subject_id=scholarship_id, fact_key=key, value=val)
+    return facts
+
+
 def _auth_headers(client, db_session, email="evidence-student@example.com"):
     db_session.add(
         models.User(
@@ -205,10 +222,12 @@ def test_record_stores_value_wrapped_and_resolves_unwrapped(db_session):
     assert fact.value_json == {"value": 300000}
 
     resolved = ev.resolve_opportunity(db_session, scholarship, subject_type="scholarship")
-    assert resolved.verified is True
+    assert resolved.verified is False  # only 1 of 7 eligibility keys verified
     assert resolved.facts == {"max_family_income": 300000}
     assert resolved.view.max_family_income == 300000
-    assert resolved.view.is_verified is True
+    assert resolved.view.is_verified is False
+    assert resolved.view.is_field_verified("max_family_income") is True
+    assert resolved.view.is_field_verified("state") is False
     # Untouched fields still come from the stored row.
     assert resolved.view.title == "Open Diploma Grant"
     assert resolved.view.state == "All India"
@@ -434,7 +453,7 @@ def test_recommendations_marks_a_fact_backed_scheme_verified(client, db_session)
     db_session.add(_scholarship())
     db_session.commit()
     scholarship = db_session.query(models.Scholarship).one()
-    _record(db_session, subject_id=scholarship.id, value=300000)
+    _record_all_eligibility_facts(db_session, scholarship.id, max_family_income=300000)
 
     response = client.post(
         RECOMMEND_URL,
@@ -452,6 +471,35 @@ def test_recommendations_marks_a_fact_backed_scheme_verified(client, db_session)
     result = response.json()["results"][0]
     assert result["is_verified"] is True
     assert not any(ev.UNVERIFIED_DIRECTORY_CAVEAT in tip for tip in result["tips"])
+    assert all(c["is_verified"] is True for c in result["criteria"])
+
+
+def test_recommendations_partial_facts_leaves_scheme_unverified(client, db_session):
+    db_session.add(_scholarship())
+    db_session.commit()
+    scholarship = db_session.query(models.Scholarship).one()
+    _record(db_session, subject_id=scholarship.id, value=300000)
+
+    response = client.post(
+        RECOMMEND_URL,
+        json={
+            "state": "Gujarat",
+            "category": "General",
+            "education_level": "Diploma",
+            "marks_percent": 70.0,
+            "family_income": 250000,
+            "is_pwd": False,
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()["results"][0]
+    assert result["is_verified"] is False
+    assert any(ev.UNVERIFIED_DIRECTORY_CAVEAT in tip for tip in result["tips"])
+    income_crit = next(c for c in result["criteria"] if c["name"] == "Family Income")
+    assert income_crit["is_verified"] is True
+    marks_crit = next(c for c in result["criteria"] if c["name"] == "Marks")
+    assert marks_crit["is_verified"] is False
 
 
 def test_counsellor_marks_unverified_scheme_with_caveat(client, db_session):
@@ -477,7 +525,7 @@ def test_counsellor_marks_fact_backed_scheme_verified(client, db_session):
     db_session.add(_scholarship())
     db_session.commit()
     scholarship = db_session.query(models.Scholarship).one()
-    _record(db_session, subject_id=scholarship.id, value=300000)
+    _record_all_eligibility_facts(db_session, scholarship.id, max_family_income=300000)
 
     response = client.post(
         ASK_URL, headers=headers, json={"question": "Which diploma scholarships fit me?"}
@@ -489,7 +537,7 @@ def test_counsellor_marks_fact_backed_scheme_verified(client, db_session):
     assert body["evidence"]["kind"] == "verified_fact"
     assert body["evidence"]["authority"] == "official_source"
     assert body["evidence"]["url"] == OFFICIAL_URL
-    # The verified ceiling (₹3,00,000) decided the income criterion, not the row.
+    assert all(c["is_verified"] is True for c in body["criteria"])
     income = next(c for c in body["criteria"] if c["name"] == "Family Income")
     assert income["status"] == "eligible"
     assert "300,000" in income["reason"]
@@ -510,3 +558,65 @@ def test_evidence_view_from_fact_maps_the_verified_fact(db_session):
     assert view.url == OFFICIAL_URL
     assert view.verified_at == fact.verified_at
     assert view.academic_year == "cycle_independent"
+
+
+def test_unlimited_income_evaluates_as_eligible_without_numeric_crash(db_session):
+    from app.services.eligibility import StudentProfile, evaluate, EligibilityStatus
+
+    db_session.add(_scholarship())
+    db_session.commit()
+    scholarship = db_session.query(models.Scholarship).one()
+    _record(db_session, subject_id=scholarship.id, fact_key="max_family_income", value="unlimited")
+
+    resolved = ev.resolve_opportunity(db_session, scholarship, subject_type="scholarship")
+    assert resolved.view.max_family_income == "unlimited"
+
+    # Profile with high income (₹1 Crore)
+    rich_student = StudentProfile(
+        state="All India", education_level="Diploma", marks_percent=60.0,
+        family_income=10_000_000, category="All", is_pwd=False, gender="male"
+    )
+    assessment = evaluate(rich_student, resolved.view)
+    income_crit = assessment.criterion("Family Income")
+    assert income_crit.status is EligibilityStatus.ELIGIBLE
+    assert income_crit.reason == "Official rules confirm no family income limit"
+    assert income_crit.is_verified is True
+
+    # Profile with None income
+    unknown_income_student = StudentProfile(
+        state="All India", education_level="Diploma", marks_percent=60.0,
+        family_income=None, category="All", is_pwd=False, gender="female"
+    )
+    assessment2 = evaluate(unknown_income_student, resolved.view)
+    income_crit2 = assessment2.criterion("Family Income")
+    assert income_crit2.status is EligibilityStatus.ELIGIBLE
+    assert income_crit2.reason == "Official rules confirm no family income limit"
+    assert income_crit2.is_verified is True
+
+
+@pytest.mark.parametrize("key", list(ev.SCHOLARSHIP_ELIGIBILITY_KEYS))
+def test_record_verified_fact_rejects_null_for_eligibility_keys(db_session, key):
+    db_session.add(_scholarship())
+    db_session.commit()
+    scholarship = db_session.query(models.Scholarship).one()
+
+    with pytest.raises(ValueError, match="cannot be null"):
+        _record(db_session, subject_id=scholarship.id, fact_key=key, value=None)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("max_family_income", -1),
+    ("max_family_income", "no_limit"),
+    ("min_marks_percent", -1),
+    ("state", "no_limit"),
+    ("category", "no_limit"),
+    ("category", -1),
+    ("gender_eligibility", "no_limit"),
+])
+def test_record_verified_fact_rejects_sentinel_negative_and_no_limit(db_session, key, value):
+    db_session.add(_scholarship())
+    db_session.commit()
+    scholarship = db_session.query(models.Scholarship).one()
+
+    with pytest.raises(ValueError):
+        _record(db_session, subject_id=scholarship.id, fact_key=key, value=value)

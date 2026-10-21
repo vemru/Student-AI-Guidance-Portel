@@ -46,6 +46,7 @@ class CriterionView(BaseModel):
     eligible: bool
     reason: str
     missing_inputs: list[str]
+    is_verified: bool = False
 
 
 class ScholarshipView(BaseModel):

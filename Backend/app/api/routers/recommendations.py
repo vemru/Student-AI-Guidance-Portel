@@ -50,6 +50,7 @@ class CriterionDetail(BaseModel):
     reason: str
     status: str = Field("insufficient_verified_data", description="eligible / potentially_eligible / not_eligible / insufficient_verified_data")
     missing_inputs: list[str] = Field(default_factory=list, description="Inputs needed to decide this criterion")
+    is_verified: bool = Field(False, description="True only when this criterion is backed by an official verified fact")
 
 
 class ScholarshipMatchResponse(BaseModel):

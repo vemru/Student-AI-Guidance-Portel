@@ -161,32 +161,61 @@ def validate_official_url(url: str) -> str:
     return url
 
 
-# --- fact-key registry (fix 8: closed set with per-key type validation) -----
+# --- fact-key registry (closed set with per-key type validation) ------------
 
 _SUBJECT_SCHOLARSHIP = "scholarship"
 _SUBJECT_COLLEGE = "college"
 
+# All seven eligibility-driving criteria required for a scholarship to be
+# marked scheme-level `is_verified = True`.
+SCHOLARSHIP_ELIGIBILITY_KEYS = frozenset(
+    {
+        "state",
+        "education_level",
+        "min_marks_percent",
+        "max_family_income",
+        "category",
+        "pwd_only",
+        "gender_eligibility",
+    }
+)
 
-def _is_str_or_none(value: Any) -> bool:
-    return value is None or isinstance(value, str)
+
+def _is_valid_max_family_income(value: Any) -> bool:
+    if value == "unlimited":
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _is_int_or_none(value: Any) -> bool:
-    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+def _is_valid_min_marks(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
 
 
-def _is_number_or_none(value: Any) -> bool:
-    return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
+def _is_non_empty_str(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    val = value.strip()
+    return bool(val) and val.lower() != "no_limit"
+
+
+def _is_valid_category(value: Any) -> bool:
+    if value in (None, -1, "no_limit"):
+        return False
+    if isinstance(value, str):
+        return bool(value.strip()) and value.strip().lower() != "no_limit"
+    return (
+        isinstance(value, list)
+        and len(value) > 0
+        and all(isinstance(item, str) and item.strip() and item.strip().lower() != "no_limit" for item in value)
+    )
 
 
 def _is_bool(value: Any) -> bool:
     return isinstance(value, bool)
 
 
-def _is_str_list_or_none(value: Any) -> bool:
-    if value is None or isinstance(value, str):
-        return True
-    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+def _is_str_or_none(value: Any) -> bool:
+    return value is None or isinstance(value, str)
 
 
 @dataclass(frozen=True)
@@ -199,13 +228,13 @@ class FactKeySpec:
 
 
 FACT_KEYS: dict[str, FactKeySpec] = {
-    "state": FactKeySpec("state", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
-    "category": FactKeySpec("category", (_SUBJECT_SCHOLARSHIP,), _is_str_list_or_none),
-    "education_level": FactKeySpec("education_level", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
-    "min_marks_percent": FactKeySpec("min_marks_percent", (_SUBJECT_SCHOLARSHIP,), _is_number_or_none),
-    "max_family_income": FactKeySpec("max_family_income", (_SUBJECT_SCHOLARSHIP,), _is_int_or_none),
+    "state": FactKeySpec("state", (_SUBJECT_SCHOLARSHIP,), _is_non_empty_str),
+    "category": FactKeySpec("category", (_SUBJECT_SCHOLARSHIP,), _is_valid_category),
+    "education_level": FactKeySpec("education_level", (_SUBJECT_SCHOLARSHIP,), _is_non_empty_str),
+    "min_marks_percent": FactKeySpec("min_marks_percent", (_SUBJECT_SCHOLARSHIP,), _is_valid_min_marks),
+    "max_family_income": FactKeySpec("max_family_income", (_SUBJECT_SCHOLARSHIP,), _is_valid_max_family_income),
     "pwd_only": FactKeySpec("pwd_only", (_SUBJECT_SCHOLARSHIP,), _is_bool),
-    "gender_eligibility": FactKeySpec("gender_eligibility", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "gender_eligibility": FactKeySpec("gender_eligibility", (_SUBJECT_SCHOLARSHIP,), _is_non_empty_str),
     "deadline": FactKeySpec("deadline", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
     "amount": FactKeySpec("amount", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
     "apply_link": FactKeySpec("apply_link", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
@@ -306,9 +335,10 @@ def record_verified_fact(
     inside the source's ``authority_scope``. Any violation raises
     ``ValueError`` and writes nothing.
 
-    The value is always stored as ``{"value": X}`` so an explicit ``None``
-    survives JSON round-trips. A pre-existing ``current`` fact for the same
-    subject/key/year is marked ``superseded`` (facts are never overwritten).
+    Eligibility-driving facts must not be null, -1, or 'no_limit'.
+    The value is always stored as ``{"value": X}`` so values survive JSON
+    round-trips. A pre-existing ``current`` fact for the same subject/key/year
+    is marked ``superseded`` (facts are never overwritten).
     """
     if source_class != SOURCE_CLASS_OFFICIAL:
         raise ValueError("A verified fact requires an official source (source_class='official')")
@@ -322,6 +352,13 @@ def record_verified_fact(
         raise ValueError(f"Unknown fact_key '{fact_key}' — only FACT_KEYS may be recorded")
     if subject_type not in spec.subject_types:
         raise ValueError(f"Fact '{fact_key}' does not apply to subject type '{subject_type}'")
+
+    if fact_key in SCHOLARSHIP_ELIGIBILITY_KEYS:
+        if value is None:
+            raise ValueError(f"Eligibility fact '{fact_key}' cannot be null (must be an explicit verified value)")
+        if value in (-1, "no_limit"):
+            raise ValueError(f"Eligibility fact '{fact_key}' cannot be -1 or 'no_limit'")
+
     if not spec.check(value):
         raise ValueError(f"Fact '{fact_key}' does not accept a value of this type")
 
@@ -399,9 +436,9 @@ class ResolvedOpportunity:
 
     ``facts`` holds unwrapped values (``value_json["value"]``);
     ``applied_fields`` maps model field names to the values actually used for
-    decisions. ``verified`` is True only when at least one applicable current
-    fact was found; a row with no facts is reported exactly as the unverified
-    local directory stores it.
+    decisions. ``verified`` is True only when all required eligibility keys
+    have verified facts (for scholarships); a row with missing facts has
+    verified=False and is reported with directory caveats.
     """
 
     subject_type: str
@@ -418,6 +455,9 @@ class ResolvedOpportunity:
     @property
     def view(self) -> "_ResolvedView":
         return _ResolvedView(self.row, self)
+
+    def is_key_verified(self, key: str) -> bool:
+        return key in self.facts
 
 
 class _ResolvedView:
@@ -445,9 +485,20 @@ class _ResolvedView:
     def resolved(self) -> "ResolvedOpportunity":
         return self._resolved
 
+    def is_field_verified(self, name: str) -> bool:
+        return self._resolved.is_key_verified(name)
+
+    @property
+    def verified_fact_keys(self) -> frozenset[str]:
+        return frozenset(self._resolved.facts.keys())
+
     def __getattr__(self, name: str) -> Any:
         if name == "is_verified":
             return self._resolved.verified
+        if name == "is_field_verified":
+            return self.is_field_verified
+        if name == "verified_fact_keys":
+            return self.verified_fact_keys
         applied = self._resolved.applied_fields
         if name in applied:
             return applied[name]
@@ -534,13 +585,18 @@ def resolve_opportunity(
         ):
             verified_at = fact.verified_at
 
+    if subject_type == _SUBJECT_SCHOLARSHIP:
+        is_fully_verified = bool(chosen) and SCHOLARSHIP_ELIGIBILITY_KEYS.issubset(chosen.keys())
+    else:
+        is_fully_verified = bool(chosen)
+
     resolved = ResolvedOpportunity(
         subject_type=subject_type,
         subject_id=subject_id,
         row=row,
         facts=facts,
         applied_fields=applied,
-        verified=bool(chosen),
+        verified=is_fully_verified,
         academic_year=academic_year or CYCLE_INDEPENDENT,
         evidence_urls=tuple(urls),
         source_names=tuple(names),
@@ -564,7 +620,7 @@ def resolve_many(
 
 def resolution_reference(resolved: ResolvedOpportunity) -> Optional[EvidenceReference]:
     """The citation for a resolved opportunity, or None when nothing is verified."""
-    if not resolved.verified:
+    if not resolved.facts:
         return None
     return EvidenceReference(
         kind=VERIFIED_FACT_KIND,

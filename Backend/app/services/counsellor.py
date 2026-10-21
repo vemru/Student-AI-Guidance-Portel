@@ -111,6 +111,7 @@ class CounsellorCriterion:
     eligible: bool
     reason: str
     missing_inputs: list[str]
+    is_verified: bool = False
 
 
 @dataclass
@@ -306,6 +307,7 @@ def _criterion_views(assessment: EligibilityAssessment) -> list[CounsellorCriter
             eligible=criterion.eligible,
             reason=criterion.reason,
             missing_inputs=list(criterion.missing_inputs),
+            is_verified=criterion.is_verified,
         )
         for criterion in assessment.criteria
     ]
@@ -354,6 +356,7 @@ def _scholarship_actions(
 
     if (
         scholarship.max_family_income is not None
+        and scholarship.max_family_income != "unlimited"
         and context.documents_available is not None
         and "income_certificate" not in context.documents_available
     ):
