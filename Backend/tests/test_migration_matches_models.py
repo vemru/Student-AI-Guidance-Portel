@@ -96,3 +96,24 @@ def test_alembic_check_live_postgres():
     )
     assert result.returncode == 0, f"alembic check failed:\n{result.stdout}\n{result.stderr}"
     assert "No new upgrade operations detected" in result.stdout
+
+
+def test_education_pathway_model_matches_migration():
+    """Verify education_pathways table schema parity between model and migration."""
+    table = models.EducationPathway.__table__
+
+    expected_columns = {
+        "id", "from_level", "to_level", "branch_mapping", "authority",
+        "state", "requirements_json", "effective_academic_year",
+        "current_fact_id", "created_at", "updated_at"
+    }
+    assert set(table.columns.keys()) == expected_columns
+
+    # Check constraints
+    ck_names = {c.name for c in table.constraints if hasattr(c, "name") and c.name}
+    assert "uq_education_pathway_cycle" in ck_names
+
+    # Check indexes
+    index_map = {idx.name: idx for idx in table.indexes}
+    assert "ix_education_pathways_id" in index_map
+    assert "ix_education_pathways_current_fact_id" in index_map

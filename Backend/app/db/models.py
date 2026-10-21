@@ -234,7 +234,7 @@ class VerifiedFact(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "subject_type IN ('scholarship','college')",
+            "subject_type IN ('scholarship','college','pathway')",
             name="ck_verified_fact_subject_type",
         ),
         CheckConstraint(
@@ -253,5 +253,46 @@ class VerifiedFact(Base):
             unique=True,
             postgresql_where=text("verification_status = 'current'"),
             sqlite_where=text("verification_status = 'current'"),
+        ),
+    )
+
+
+class EducationPathway(Base):
+    """Structured educational pathway / transition (DATA_MODEL.md: education_pathways).
+
+    Represents an official admission transition, e.g. Diploma -> B.Tech lateral entry.
+    Requirements are versioned and linked atomically to a verified fact.
+    """
+
+    __tablename__ = "education_pathways"
+
+    id = Column(Integer, primary_key=True, index=True)
+    from_level = Column(String(50), nullable=False)
+    to_level = Column(String(50), nullable=False)
+    branch_mapping = Column(JSON, nullable=False)
+    authority = Column(String(100), nullable=False)
+    state = Column(String(100), nullable=False)
+    requirements_json = Column(JSON, nullable=False)
+    effective_academic_year = Column(String(50), nullable=False)
+    current_fact_id = Column(
+        Integer, ForeignKey("verified_facts.id"), nullable=True, index=True
+    )
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at = Column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    current_fact = relationship("VerifiedFact", foreign_keys=[current_fact_id])
+
+    __table_args__ = (
+        UniqueConstraint(
+            "from_level",
+            "to_level",
+            "authority",
+            "state",
+            "effective_academic_year",
+            name="uq_education_pathway_cycle",
         ),
     )

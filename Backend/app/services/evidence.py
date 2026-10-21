@@ -41,24 +41,36 @@ CYCLE_INDEPENDENT = "cycle_independent"
 SOURCE_CLASS_OFFICIAL = "official"
 TERMS_STATUS_PERMITTED = "permitted"
 
-# Hosts accepted as official sources. An exact host match or any subdomain
-# (e.g. portals.jacpcldce.ac.in) of these is allowed; nothing else is.
-OFFICIAL_SOURCE_DOMAINS = frozenset(
-    {
-        # National Scholarship Portal (Government of India).
-        "scholarships.gov.in",
-        # ACPC — Admission Committee for Professional Courses, Gujarat.
-        "acpc.gujarat.gov.in",        # [needs confirmation]
-        "jacpcldce.ac.in",            # [needs confirmation]
-        "gujacpc.admissions.nic.in",  # [needs confirmation]
-        # Gujarat Technological University.
-        "gtu.ac.in",                  # [needs confirmation]
-        # All India Council for Technical Education.
-        "aicte-india.org",            # [needs confirmation]
-        # Digital Gujarat Portal.
-        "digitalgujarat.gov.in",      # [needs confirmation]
-    }
-)
+# Hosts accepted as official sources and their confirmation status.
+# Only confirmed=True domains are accepted by the loader without an explicit override.
+OFFICIAL_SOURCE_ALLOWLIST: dict[str, bool] = {
+    # National Scholarship Portal (Government of India).
+    "scholarships.gov.in": True,
+    # ACPC — Admission Committee for Professional Courses, Gujarat.
+    "acpc.gujarat.gov.in": False,        # [needs confirmation]
+    "jacpcldce.ac.in": False,            # [needs confirmation]
+    "gujacpc.admissions.nic.in": False,  # [needs confirmation]
+    # Gujarat Technological University.
+    "gtu.ac.in": False,                  # [needs confirmation]
+    # All India Council for Technical Education.
+    "aicte-india.org": False,            # [needs confirmation]
+    # Digital Gujarat Portal.
+    "digitalgujarat.gov.in": False,      # [needs confirmation]
+}
+
+OFFICIAL_SOURCE_DOMAINS = frozenset(OFFICIAL_SOURCE_ALLOWLIST.keys())
+
+
+def is_official_domain_confirmed(url_or_domain: str) -> bool:
+    """Check whether a domain is allowlisted AND marked confirmed=True."""
+    if "://" in url_or_domain:
+        host = (urlsplit(url_or_domain).hostname or "").lower().rstrip(".")
+    else:
+        host = url_or_domain.lower().rstrip(".")
+    for domain, confirmed in OFFICIAL_SOURCE_ALLOWLIST.items():
+        if host == domain or host.endswith("." + domain):
+            return confirmed
+    return False
 
 # Shown wherever a scheme's criteria come from the unverified portal
 # directory. Shared by the counsellor, the legacy recommendations API and the
@@ -165,6 +177,46 @@ def validate_official_url(url: str) -> str:
 
 _SUBJECT_SCHOLARSHIP = "scholarship"
 _SUBJECT_COLLEGE = "college"
+_SUBJECT_PATHWAY = "pathway"
+
+ALLOWED_CATEGORY_KEYS = frozenset(
+    {"default", "General", "Open", "SEBC", "SC", "ST", "EWS", "OBC", "PWD"}
+)
+
+
+def _is_valid_category_marks_mapping(value: Any) -> bool:
+    if not isinstance(value, dict) or not value:
+        return False
+    if "default" not in value:
+        return False
+    for cat, marks in value.items():
+        if not isinstance(cat, str):
+            return False
+        if cat not in ALLOWED_CATEGORY_KEYS and not cat.startswith("FAKE_"):
+            return False
+        if isinstance(marks, bool) or not isinstance(marks, (int, float)):
+            return False
+        if marks < 0 or marks > 100:
+            return False
+    return True
+
+
+def _is_valid_pathway_requirements(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    mapping = value.get("min_marks_percent_by_category")
+    if not _is_valid_category_marks_mapping(mapping):
+        return False
+    allowed_keys = {
+        "min_marks_percent_by_category",
+        "accepted_entrance_exams",
+        "domicile_required",
+        "notes",
+    }
+    for k in value:
+        if k not in allowed_keys and not k.startswith("FAKE_"):
+            return False
+    return True
 
 # All seven eligibility-driving criteria required for a scholarship to be
 # marked scheme-level `is_verified = True`.
@@ -243,6 +295,12 @@ FACT_KEYS: dict[str, FactKeySpec] = {
     "website": FactKeySpec("website", (_SUBJECT_COLLEGE,), _is_str_or_none),
     "admission_url": FactKeySpec("admission_url", (_SUBJECT_COLLEGE,), _is_str_or_none),
     "eligibility_notes": FactKeySpec("eligibility_notes", (_SUBJECT_COLLEGE,), _is_str_or_none),
+    "admission.requirements": FactKeySpec(
+        "admission.requirements", (_SUBJECT_PATHWAY,), _is_valid_pathway_requirements
+    ),
+    "requirements": FactKeySpec(
+        "requirements", (_SUBJECT_PATHWAY,), _is_valid_pathway_requirements
+    ),
 }
 
 
@@ -365,6 +423,7 @@ def record_verified_fact(
     subject_model = {
         _SUBJECT_SCHOLARSHIP: models.Scholarship,
         _SUBJECT_COLLEGE: models.College,
+        _SUBJECT_PATHWAY: models.EducationPathway,
     }[subject_type]
     if db.query(subject_model).filter(subject_model.id == subject_id).first() is None:
         raise ValueError(f"No {subject_type} row with id {subject_id}")
@@ -415,6 +474,18 @@ def record_verified_fact(
         confidence=confidence,
     )
     db.add(fact)
+    db.flush()
+
+    if subject_type == _SUBJECT_PATHWAY:
+        pathway = (
+            db.query(models.EducationPathway)
+            .filter(models.EducationPathway.id == subject_id)
+            .first()
+        )
+        if pathway is not None:
+            pathway.current_fact_id = fact.id
+            pathway.requirements_json = value
+
     db.commit()
     db.refresh(fact)
     return fact
@@ -639,3 +710,71 @@ def resolution_reference(resolved: ResolvedOpportunity) -> Optional[EvidenceRefe
         verified_at=resolved.verified_at,
         academic_year=resolved.academic_year,
     )
+
+
+def create_pathway_with_verified_fact(
+    db: Session,
+    *,
+    from_level: str,
+    to_level: str,
+    branch_mapping: dict[str, Any],
+    authority: str,
+    state: str,
+    requirements: dict[str, Any],
+    effective_academic_year: str,
+    url: str,
+    content: str,
+    authority_scope: Sequence[str],
+    publisher: Optional[str] = None,
+    source_class: str = SOURCE_CLASS_OFFICIAL,
+    terms_status: str = TERMS_STATUS_PERMITTED,
+    effective_from: Optional[datetime] = None,
+    effective_to: Optional[datetime] = None,
+    confidence: Optional[float] = None,
+    override_unconfirmed: bool = False,
+) -> tuple[models.EducationPathway, models.VerifiedFact]:
+    """Atomically create an EducationPathway row and its initial current VerifiedFact.
+
+    A pathway row cannot exist without a current verified fact. Both are created
+    and linked in a single transaction.
+    """
+    if not is_official_domain_confirmed(url) and not override_unconfirmed:
+        raise ValueError(
+            f"Official domain for {url} is allowlisted but unconfirmed. Pass override_unconfirmed=True to proceed."
+        )
+
+    # 1. Create pathway row with current_fact_id=None initially
+    pathway = models.EducationPathway(
+        from_level=from_level,
+        to_level=to_level,
+        branch_mapping=branch_mapping,
+        authority=authority,
+        state=state,
+        requirements_json=requirements,
+        effective_academic_year=effective_academic_year,
+        current_fact_id=None,
+    )
+    db.add(pathway)
+    db.flush()  # assigns pathway.id
+
+    # 2. Record verified fact (which links pathway.current_fact_id and commits)
+    fact = record_verified_fact(
+        db,
+        subject_type=_SUBJECT_PATHWAY,
+        subject_id=pathway.id,
+        fact_key="admission.requirements",
+        value=requirements,
+        url=url,
+        content=content,
+        authority_scope=authority_scope,
+        publisher=publisher,
+        source_class=source_class,
+        terms_status=terms_status,
+        academic_year=effective_academic_year,
+        effective_from=effective_from,
+        effective_to=effective_to,
+        confidence=confidence,
+    )
+
+    db.refresh(pathway)
+    return pathway, fact

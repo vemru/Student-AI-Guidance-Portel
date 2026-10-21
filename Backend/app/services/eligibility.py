@@ -45,6 +45,16 @@ class StudentProfile:
     family_income: Optional[int] = None
     is_pwd: Optional[bool] = None
     gender: Optional[str] = None
+    current_branch: Optional[str] = None
+    domicile_state: Optional[str] = None
+    entrance_exam_status: Optional[list] = None
+    documents_available: Optional[list] = None
+
+    def __post_init__(self):
+        if self.state is None and self.domicile_state is not None:
+            self.state = self.domicile_state
+        elif self.domicile_state is None and self.state is not None:
+            self.domicile_state = self.state
 
 
 @dataclass
