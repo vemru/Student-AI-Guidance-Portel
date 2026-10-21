@@ -301,7 +301,7 @@ def seed_data() -> None:
             education_level="UG",
             min_marks_percent=45.0,
             max_family_income=250000,
-            category="SC",
+            category="SC/ST",
             pwd_only=False,
             amount="Full Tuition + Hostel Allowance",
             deadline="2026-12-31",

@@ -520,3 +520,108 @@ def test_adding_a_criterion_keeps_the_score_inside_zero_to_one_hundred(monkeypat
 
     assert 0.0 <= assessment.score <= 100.0
     assert assessment.status is EligibilityStatus.POTENTIALLY_ELIGIBLE
+
+
+# --- Karnataka SC/ST scheme category eligibility (id 13 regression) ---------
+
+def test_karnataka_sc_st_scheme_sc_student_is_eligible():
+    karnataka_scheme = FakeScholarship(
+        id=13,
+        title="Karnataka Post-Matric Scholarship for SC/ST Students",
+        state="Karnataka",
+        education_level="UG",
+        min_marks_percent=45.0,
+        max_family_income=250000,
+        category="SC/ST",
+        pwd_only=False,
+    )
+    profile = StudentProfile(
+        state="Karnataka",
+        category="SC",
+        education_level="UG",
+        marks_percent=60.0,
+        family_income=200000,
+        is_pwd=False,
+    )
+    assessment = evaluate(profile, karnataka_scheme)
+    assert assessment.status is EligibilityStatus.ELIGIBLE
+    assert assessment.eligible is True
+    assert _criterion(assessment, "Category").status is EligibilityStatus.ELIGIBLE
+
+
+def test_karnataka_sc_st_scheme_st_student_is_eligible():
+    karnataka_scheme = FakeScholarship(
+        id=13,
+        title="Karnataka Post-Matric Scholarship for SC/ST Students",
+        state="Karnataka",
+        education_level="UG",
+        min_marks_percent=45.0,
+        max_family_income=250000,
+        category="SC/ST",
+        pwd_only=False,
+    )
+    profile = StudentProfile(
+        state="Karnataka",
+        category="ST",
+        education_level="UG",
+        marks_percent=60.0,
+        family_income=200000,
+        is_pwd=False,
+    )
+    assessment = evaluate(profile, karnataka_scheme)
+    assert assessment.status is EligibilityStatus.ELIGIBLE
+    assert assessment.eligible is True
+    assert _criterion(assessment, "Category").status is EligibilityStatus.ELIGIBLE
+
+
+def test_karnataka_sc_st_scheme_general_student_is_not_eligible():
+    karnataka_scheme = FakeScholarship(
+        id=13,
+        title="Karnataka Post-Matric Scholarship for SC/ST Students",
+        state="Karnataka",
+        education_level="UG",
+        min_marks_percent=45.0,
+        max_family_income=250000,
+        category="SC/ST",
+        pwd_only=False,
+    )
+    profile = StudentProfile(
+        state="Karnataka",
+        category="General",
+        education_level="UG",
+        marks_percent=60.0,
+        family_income=200000,
+        is_pwd=False,
+    )
+    assessment = evaluate(profile, karnataka_scheme)
+    assert assessment.status is EligibilityStatus.NOT_ELIGIBLE
+    assert assessment.eligible is False
+    assert _criterion(assessment, "Category").status is EligibilityStatus.NOT_ELIGIBLE
+
+
+def test_karnataka_sc_st_scheme_missing_category_is_insufficient_verified_data():
+    karnataka_scheme = FakeScholarship(
+        id=13,
+        title="Karnataka Post-Matric Scholarship for SC/ST Students",
+        state="Karnataka",
+        education_level="UG",
+        min_marks_percent=45.0,
+        max_family_income=250000,
+        category="SC/ST",
+        pwd_only=False,
+    )
+    profile = StudentProfile(
+        state="Karnataka",
+        category=None,
+        education_level="UG",
+        marks_percent=60.0,
+        family_income=200000,
+        is_pwd=False,
+    )
+    assessment = evaluate(profile, karnataka_scheme)
+    assert assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert assessment.eligible is False
+    category_criterion = _criterion(assessment, "Category")
+    assert category_criterion.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert "category" in category_criterion.missing_inputs
+    assert "category" in assessment.missing_inputs
