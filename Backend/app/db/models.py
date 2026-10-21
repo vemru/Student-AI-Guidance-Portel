@@ -1,4 +1,20 @@
-from sqlalchemy import JSON, Boolean, Column, DateTime, Float, Integer, String, Text, func, ForeignKey, Table
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import relationship
 from app.db.database import Base
 
@@ -143,3 +159,99 @@ class StudentPreferences(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     user = relationship("User", back_populates="student_preferences")
+
+
+class EvidenceSource(Base):
+    """One discovered source (DATA_MODEL.md: evidence_sources).
+
+    Identity is ``(url, content_fingerprint)``: re-fetching the same URL with
+    unchanged content reuses the row, while a changed page creates a new row
+    instead of silently rewriting what a recorded fact was based on.
+    ``authority_scope`` is a list of ``"<subject_type>.<fact_key>"`` entries
+    (or ``"<subject_type>.*"`` / ``"*"``) this source may establish.
+    """
+
+    __tablename__ = "evidence_sources"
+
+    id = Column(Integer, primary_key=True, index=True)
+    url = Column(String(500), nullable=False)
+    canonical_url = Column(String(500), nullable=True)
+    publisher = Column(String(255), nullable=True)
+    domain = Column(String(255), nullable=False)
+    source_class = Column(String(50), nullable=False)   # official / reputable_secondary / community / platform
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    retrieved_at = Column(DateTime(timezone=True), nullable=False)
+    authority_scope = Column(JSON, nullable=False)
+    content_fingerprint = Column(String(64), nullable=False)  # sha256 hex
+    terms_status = Column(String(50), nullable=False)         # permitted / denied / unknown
+
+    __table_args__ = (
+        UniqueConstraint("url", "content_fingerprint", name="uq_evidence_source_url_fingerprint"),
+        CheckConstraint(
+            "source_class IN ('official','reputable_secondary','community','platform')",
+            name="ck_evidence_source_class",
+        ),
+        CheckConstraint(
+            "terms_status IN ('permitted','denied','unknown')",
+            name="ck_evidence_source_terms_status",
+        ),
+    )
+
+
+class VerifiedFact(Base):
+    """Versioned fact history (DATA_MODEL.md: verified_facts).
+
+    A fact is never silently overwritten: recording a newer current fact for
+    the same subject/key/year marks the previous one ``superseded``. ``value_json``
+    is always stored as ``{"value": <X>}`` so an explicit ``None`` survives
+    JSON round-trips on both Postgres and SQLite. Only ``current`` rows inside
+    their ``effective_to`` window are read back.
+    """
+
+    __tablename__ = "verified_facts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    subject_type = Column(String(20), nullable=False)   # scholarship | college
+    subject_id = Column(Integer, nullable=False)
+    fact_key = Column(String(100), nullable=False)
+    value_json = Column(JSON, nullable=False)
+    evidence_source_id = Column(
+        Integer, ForeignKey("evidence_sources.id"), nullable=False
+    )
+    effective_academic_year = Column(
+        String(50), nullable=False, server_default="cycle_independent"
+    )
+    effective_from = Column(DateTime(timezone=True), nullable=True)
+    effective_to = Column(DateTime(timezone=True), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    verification_status = Column(String(20), nullable=False, default="current")
+    supersedes_fact_id = Column(
+        Integer, ForeignKey("verified_facts.id"), nullable=True
+    )
+    confidence = Column(Float, nullable=True)
+
+    evidence_source = relationship("EvidenceSource")
+
+    __table_args__ = (
+        CheckConstraint(
+            "subject_type IN ('scholarship','college')",
+            name="ck_verified_fact_subject_type",
+        ),
+        CheckConstraint(
+            "verification_status IN ('current','superseded','disputed','rejected')",
+            name="ck_verified_fact_status",
+        ),
+        Index("verified_facts_evidence_source_id", "evidence_source_id"),
+        Index("verified_facts_supersedes_fact_id", "supersedes_fact_id"),
+        # At most one current fact per subject/key/academic-year on any backend.
+        Index(
+            "uq_current_verified_fact",
+            "subject_type",
+            "subject_id",
+            "fact_key",
+            "effective_academic_year",
+            unique=True,
+            postgresql_where=text("verification_status = 'current'"),
+            sqlite_where=text("verification_status = 'current'"),
+        ),
+    )

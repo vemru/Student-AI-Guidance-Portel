@@ -338,6 +338,50 @@ def test_build_prompt_omits_sensitive_profile_data():
     assert "must NEVER be phrased as 'you can apply'" in prompt
 
 
+def test_build_prompt_requires_caveat_for_unverified_schemes():
+    from app.services.ai_guidance import _build_prompt
+    from app.services.recommendation import ScholarshipMatch, StudentProfile
+
+    profile = StudentProfile(state="Gujarat", education_level="Diploma")
+    matches = [
+        ScholarshipMatch(
+            scholarship_id=1,
+            title="Unverified Scheme",
+            provider="Portal Row",
+            amount=None,
+            deadline=None,
+            apply_link=None,
+            match_score=90.0,
+            eligible=True,
+            status="eligible",
+            is_verified=False,
+        ),
+        ScholarshipMatch(
+            scholarship_id=2,
+            title="Fact-Backed Scheme",
+            provider="NSP",
+            amount="₹25,000",
+            deadline="2026-12-31",
+            apply_link="https://scholarships.gov.in/apply",
+            match_score=95.0,
+            eligible=True,
+            status="eligible",
+            is_verified=True,
+        ),
+    ]
+
+    prompt = _build_prompt(profile=profile, question="Which schemes can I apply for?", top_matches=matches)
+
+    # Each scheme carries its verification state into the prompt.
+    assert "Status: eligible, Verified: no" in prompt
+    assert "Status: eligible, Verified: yes" in prompt
+
+    # The LLM is instructed to caveat unverified schemes and to withhold
+    # "you can apply" phrasing unless the caveat is included.
+    assert "unverified portal directory" in prompt
+    assert "must not say 'you can apply' without that caveat" in prompt
+
+
 def test_external_sync_message_does_not_claim_live_government_sync(client, db_session):
     headers = _admin_headers(db_session, client)
     with patch.object(emb.settings, "openrouter_api_key", ""):

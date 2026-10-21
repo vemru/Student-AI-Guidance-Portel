@@ -5,7 +5,6 @@ the saved context; the request body may override any field without changing
 the saved rows.
 """
 
-from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends
@@ -15,9 +14,12 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user, get_db
 from app.db import models, schemas
 from app.services.counsellor import answer
+from app.services.evidence import EvidenceView
 from app.services.student_context import build_context
 
 router = APIRouter(prefix="/counsellor", tags=["counsellor"])
+
+__all__ = ["EvidenceView"]
 
 
 class CounsellorAskRequest(BaseModel):
@@ -46,18 +48,6 @@ class CriterionView(BaseModel):
     missing_inputs: list[str]
 
 
-class EvidenceView(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    kind: str
-    source_name: str
-    authority: str
-    note: str
-    url: Optional[str] = None
-    verified_at: Optional[datetime] = None
-    academic_year: Optional[str] = None
-
-
 class ScholarshipView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -74,6 +64,7 @@ class ScholarshipView(BaseModel):
     next_actions: list[str]
     uncertainty: list[str]
     evidence: EvidenceView
+    is_verified: bool = False
 
 
 class CollegeView(BaseModel):
@@ -90,6 +81,7 @@ class CollegeView(BaseModel):
     why_relevant: list[str]
     uncertainty: list[str]
     evidence: EvidenceView
+    is_verified: bool = False
 
 
 class ExcludedView(BaseModel):

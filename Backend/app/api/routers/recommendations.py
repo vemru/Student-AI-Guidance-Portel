@@ -16,6 +16,7 @@ from app.core.deps import get_db
 from app.db import models
 from app.db.schemas import Gender
 from app.services.ai_guidance import generate_guidance
+from app.services.evidence import resolve_many
 from app.services.recommendation import (
     StudentProfile,
     get_recommendations,
@@ -61,6 +62,14 @@ class ScholarshipMatchResponse(BaseModel):
     match_score: float
     eligible: bool
     status: str = Field("insufficient_verified_data", description="Overall eligibility status")
+    is_verified: bool = Field(
+        False,
+        description=(
+            "True only when at least one current verified fact from an official "
+            "source backs this scheme; false means the criteria come from the "
+            "unverified portal directory"
+        ),
+    )
     criteria: list[CriterionDetail]
     tips: list[str]
 
@@ -123,8 +132,11 @@ def recommend_scholarships(
     )
 
     all_scholarships = db.query(models.Scholarship).all()
+    # Read seam: verified facts (official sources) override stored directory
+    # fields before scoring; rows without facts score exactly as before.
+    resolved = resolve_many(db, all_scholarships, subject_type="scholarship")
     matches = get_recommendations(
-        profile, all_scholarships,
+        profile, [rv.view for rv in resolved],
         eligible_only=eligible_only,
         top_n=top_n,
     )
@@ -158,6 +170,7 @@ def recommend_scholarships(
                 match_score=m.match_score,
                 eligible=m.eligible,
                 status=m.status,
+                is_verified=m.is_verified,
                 criteria=[CriterionDetail(**c) for c in m.criteria],
                 tips=m.tips,
             )
@@ -197,8 +210,10 @@ async def get_ai_guidance(
     )
 
     # Full rule-ranked list (not top-5) so eligible-first rerank sees all.
+    # Read seam: verified facts override stored directory fields before scoring.
     all_scholarships = db.query(models.Scholarship).all()
-    rule_matches = get_recommendations(profile, all_scholarships)
+    resolved = resolve_many(db, all_scholarships, subject_type="scholarship")
+    rule_matches = get_recommendations(profile, [rv.view for rv in resolved])
     by_id = {m.scholarship_id: m for m in rule_matches}
 
     # Semantic boost (best-effort; None -> pure rule order).
@@ -227,18 +242,20 @@ async def get_ai_guidance(
     # College retrieval for college-flavoured questions (top-3, semantic).
     top_colleges: list = []
     try:
-        colleges = db.query(models.College).limit(200).all()
+        colleges = resolve_many(
+            db, db.query(models.College).limit(200).all(), subject_type="college"
+        )
         if qvec:
             cscored = []
-            for c in colleges:
-                vec = getattr(c, "embedding", None)
+            for rv in colleges:
+                vec = getattr(rv.view, "embedding", None)
                 if not vec or len(vec) != settings.embed_dim:
                     continue
-                cscored.append((emb.cosine_similarity(qvec, vec), c))
+                cscored.append((emb.cosine_similarity(qvec, vec), rv.view))
             cscored.sort(key=lambda t: t[0], reverse=True)
             top_colleges = [c for _, c in cscored[:3]]
         else:
-            top_colleges = [c for c in colleges if c.state == profile.state][:3]
+            top_colleges = [rv.view for rv in colleges if rv.view.state == profile.state][:3]
     except Exception:  # noqa: BLE001
         top_colleges = []
 

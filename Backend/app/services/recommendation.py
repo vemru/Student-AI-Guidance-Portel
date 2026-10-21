@@ -27,6 +27,7 @@ from app.services.eligibility import (
     StudentProfile,
     evaluate,
 )
+from app.services.evidence import UNVERIFIED_DIRECTORY_CAVEAT
 
 __all__ = [
     "StudentProfile",
@@ -60,6 +61,9 @@ class ScholarshipMatch:
     tips: list[str] = field(default_factory=list)
     # Fail-safe default: a match never claims eligibility unless assessment said so.
     status: str = EligibilityStatus.INSUFFICIENT_VERIFIED_DATA.value
+    # True only when at least one current verified fact from an official
+    # source backs this scheme; False means "unverified portal directory".
+    is_verified: bool = False
 
 
 def status_rank(status: str) -> int:
@@ -80,22 +84,22 @@ def _generate_tips(scholarship: Scholarship, assessment: EligibilityAssessment) 
         if scholarship.amount:
             tips.append(f"💰 Scholarship value: {scholarship.amount}")
         tips.append("📝 Keep income certificate and mark-sheets ready for upload.")
-        return tips
-
-    if assessment.status is EligibilityStatus.POTENTIALLY_ELIGIBLE:
+    elif assessment.status is EligibilityStatus.POTENTIALLY_ELIGIBLE:
         tips.append("You meet every requirement we could check.")
         for missing in assessment.missing_inputs:
             tips.append(f"Provide your {missing.replace('_', ' ')} for a final answer.")
-        return tips
-
-    if assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA:
+    elif assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA:
         tips.append("We cannot decide this scholarship with the data available.")
         for missing in assessment.missing_inputs:
             tips.append(f"Missing: {missing.replace('_', ' ')}.")
-        return tips
+    else:
+        tips.append("Scholarship does not match the current profile.")
+        tips.append("Review the eligibility criteria above for details.")
 
-    tips.append("Scholarship does not match the current profile.")
-    tips.append("Review the eligibility criteria above for details.")
+    # Every unverified scheme carries the directory caveat wherever it is
+    # shown, so a "you can apply" reading is never left uncaveated.
+    if not getattr(scholarship, "is_verified", False):
+        tips.append(f"⚠️ {UNVERIFIED_DIRECTORY_CAVEAT}")
     return tips
 
 
@@ -126,6 +130,7 @@ def score_scholarship(profile: StudentProfile, scholarship: Scholarship) -> Scho
         criteria=criteria,
         tips=_generate_tips(scholarship, assessment),
         status=assessment.status.value,
+        is_verified=bool(getattr(scholarship, "is_verified", False)),
     )
 
 

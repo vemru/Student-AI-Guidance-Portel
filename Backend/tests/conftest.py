@@ -13,7 +13,7 @@ os.environ["OPENROUTER_API_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -28,6 +28,13 @@ engine = create_engine(
     poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+
+@event.listens_for(engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+    """SQLite ignores FK constraints unless asked; the verified-fact FKs are
+    only meaningful in tests when this pragma is on."""
+    dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
 
 @pytest.fixture()

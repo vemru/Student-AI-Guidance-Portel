@@ -36,11 +36,13 @@ def _build_prompt(
     scholarship_block = ""
     for i, m in enumerate(top_matches[:5], 1):
         apply_str = f", Apply Link: {m.apply_link}" if m.apply_link else ""
+        verified_str = "yes" if getattr(m, "is_verified", False) else "no"
         scholarship_block += (
             f"  {i}. {m.title} (Provider: {m.provider or 'N/A'}, "
             f"Amount: {m.amount or 'N/A'}, Deadline: {m.deadline or 'N/A'}"
             f"{apply_str}, "
-            f"Match Score: {m.match_score}%, Status: {m.status})\n"
+            f"Match Score: {m.match_score}%, Status: {m.status}, "
+            f"Verified: {verified_str})\n"
         )
     if not scholarship_block:
         scholarship_block = "  (No matching scholarships found in the database)\n"
@@ -78,11 +80,12 @@ def _build_prompt(
 2. Provide actionable, step-by-step advice.
 3. Mention specific deadlines, amounts, and official application links where relevant.
 4. Crucial rule: Only scholarships with Status: 'eligible' may be recommended as schemes the student can apply for. Any scheme with Status 'potentially_eligible', 'not_eligible', or 'insufficient_verified_data' must NEVER be phrased as 'you can apply' or confirmed as an option. Clearly explain that more information or verified criteria are required before applying.
-5. Only recommend a college when its courses / notes support the student's path. Never recommend a college whose notes explicitly exclude them.
-6. Be encouraging, practical, and specific to the Indian education system.
-7. Keep the response concise but thorough (300-500 words).
-8. Use simple language — the student may not be fluent in English.
-9. Format the response with clear sections and bullet points.
+5. Schemes with 'Verified: no' take their criteria from the unverified portal directory. Whenever you mention such a scheme, you must include the caveat that its criteria are from the unverified portal directory and must be confirmed on the official portal, and you must not say 'you can apply' without that caveat.
+6. Only recommend a college when its courses / notes support the student's path. Never recommend a college whose notes explicitly exclude them.
+7. Be encouraging, practical, and specific to the Indian education system.
+8. Keep the response concise but thorough (300-500 words).
+9. Use simple language — the student may not be fluent in English.
+10. Format the response with clear sections and bullet points.
 """
     return prompt
 

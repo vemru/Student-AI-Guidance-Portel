@@ -1,25 +1,112 @@
-"""Evidence references for material claims.
+"""Evidence references and the verified-fact read/write seam.
 
-Seam for the future evidence module (BONUS.md: ``evidence`` — source metadata,
-freshness, authority, citations). Nothing here verifies, fetches, or ingests
-anything: every reference produced today comes from
-:func:`local_directory_record`, which reports ``verified_at=None`` and no
-``academic_year``, so no caller can read a freshness claim that does not exist
-yet. When the verification/ingestion modules land they add constructors here
-instead of changing the answer contract.
+Two halves:
+
+- References (``EvidenceReference``, ``EvidenceView``): where one material claim came from and
+  how far it can be trusted. ``local_directory_record`` stays the fail-safe
+  answer for every scheme whose criteria were never checked against an
+  official source.
+- Verified facts (``record_verified_fact`` / ``resolve_opportunity``): the
+  write and read seam for facts established from an official, permitted
+  source (DATA_MODEL.md: ``evidence_sources`` + ``verified_facts``).
 
 THREAT_MODEL.md: the system must be able to answer "no verified data found",
-and a claim must be attributable. This module is how attribution is carried.
+and a claim must be attributable. This module is how attribution is carried,
+and how a verified value safely overrides an unverified directory field at
+read time — never the other way around.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Optional
+import hashlib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional, Sequence
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
+
+from app.db import models
 
 LOCAL_DIRECTORY_KIND = "local_directory_record"
 LOCAL_DIRECTORY_AUTHORITY = "portal_directory"
+VERIFIED_FACT_KIND = "verified_fact"
+OFFICIAL_AUTHORITY = "official_source"
+
+# A fact that does not depend on a specific academic year lives under this
+# key; the resolver falls back to it when no year-specific fact exists.
+CYCLE_INDEPENDENT = "cycle_independent"
+
+SOURCE_CLASS_OFFICIAL = "official"
+TERMS_STATUS_PERMITTED = "permitted"
+
+# Hosts accepted as official sources. An exact host match or any subdomain
+# (e.g. portals.jacpcldce.ac.in) of these is allowed; nothing else is.
+OFFICIAL_SOURCE_DOMAINS = frozenset(
+    {
+        # National Scholarship Portal (Government of India).
+        "scholarships.gov.in",
+        # ACPC — Admission Committee for Professional Courses, Gujarat.
+        "acpc.gujarat.gov.in",        # [needs confirmation]
+        "jacpcldce.ac.in",            # [needs confirmation]
+        "gujacpc.admissions.nic.in",  # [needs confirmation]
+        # Gujarat Technological University.
+        "gtu.ac.in",                  # [needs confirmation]
+        # All India Council for Technical Education.
+        "aicte-india.org",            # [needs confirmation]
+        # Digital Gujarat Portal.
+        "digitalgujarat.gov.in",      # [needs confirmation]
+    }
+)
+
+# Shown wherever a scheme's criteria come from the unverified portal
+# directory. Shared by the counsellor, the legacy recommendations API and the
+# LLM prompt so the wording can never drift between them.
+UNVERIFIED_DIRECTORY_CAVEAT = (
+    "Criteria for this scheme come from the unverified portal directory and "
+    "were not checked against the official source in this request."
+)
+
+
+class EvidenceView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    source_name: str
+    authority: str
+    note: str
+    url: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    academic_year: Optional[str] = None
+
+    @classmethod
+    def from_fact(
+        cls, fact: models.VerifiedFact, source: models.EvidenceSource
+    ) -> "EvidenceView":
+        """Citation view for one verified fact and its official source.
+
+        The read path serialises ``EvidenceReference`` objects via
+        ``from_attributes``; this constructor is the seam for callers that
+        hold a raw ``VerifiedFact`` row instead.
+        """
+        return cls(
+            kind="verified_fact",
+            source_name=source.publisher or source.domain,
+            authority="official_source",
+            note=(
+                "Backed by verified facts from an official source"
+                + (
+                    f", last checked {fact.verified_at.date().isoformat()}"
+                    if fact.verified_at is not None
+                    else ""
+                )
+                + "."
+            ),
+            url=source.url,
+            verified_at=fact.verified_at,
+            academic_year=fact.effective_academic_year,
+        )
 
 
 @dataclass(frozen=True)
@@ -48,4 +135,451 @@ def local_directory_record(source_name: str, url: Optional[str] = None) -> Evide
         url=url,
         verified_at=None,
         academic_year=None,
+    )
+
+
+# --- official-source allowlist ---------------------------------------------
+
+def validate_official_url(url: str) -> str:
+    """Validate a source URL against the official allowlist.
+
+    Requires ``https``, rejects embedded credentials (userinfo), and matches
+    the hostname exactly or as a subdomain of an allowlisted domain. No
+    substring matching: ``gtu.ac.in.evil.com`` and ``evilgtu.ac.in`` are not
+    ``ac.in`` sources. Returns the URL unchanged, or raises ``ValueError``.
+    """
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise ValueError("Official source URLs must use https")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Official source URLs must not embed credentials")
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("Official source URL has no host")
+    if not any(host == domain or host.endswith("." + domain) for domain in OFFICIAL_SOURCE_DOMAINS):
+        raise ValueError(f"Host '{host}' is not an allowlisted official source")
+    return url
+
+
+# --- fact-key registry (fix 8: closed set with per-key type validation) -----
+
+_SUBJECT_SCHOLARSHIP = "scholarship"
+_SUBJECT_COLLEGE = "college"
+
+
+def _is_str_or_none(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _is_int_or_none(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _is_number_or_none(value: Any) -> bool:
+    return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
+
+
+def _is_bool(value: Any) -> bool:
+    return isinstance(value, bool)
+
+
+def _is_str_list_or_none(value: Any) -> bool:
+    if value is None or isinstance(value, str):
+        return True
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+@dataclass(frozen=True)
+class FactKeySpec:
+    """One allowed ``fact_key``: the model field it writes and its type rule."""
+
+    field_name: str
+    subject_types: tuple[str, ...]
+    check: Callable[[Any], bool]
+
+
+FACT_KEYS: dict[str, FactKeySpec] = {
+    "state": FactKeySpec("state", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "category": FactKeySpec("category", (_SUBJECT_SCHOLARSHIP,), _is_str_list_or_none),
+    "education_level": FactKeySpec("education_level", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "min_marks_percent": FactKeySpec("min_marks_percent", (_SUBJECT_SCHOLARSHIP,), _is_number_or_none),
+    "max_family_income": FactKeySpec("max_family_income", (_SUBJECT_SCHOLARSHIP,), _is_int_or_none),
+    "pwd_only": FactKeySpec("pwd_only", (_SUBJECT_SCHOLARSHIP,), _is_bool),
+    "gender_eligibility": FactKeySpec("gender_eligibility", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "deadline": FactKeySpec("deadline", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "amount": FactKeySpec("amount", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "apply_link": FactKeySpec("apply_link", (_SUBJECT_SCHOLARSHIP,), _is_str_or_none),
+    "courses_offered": FactKeySpec("courses_offered", (_SUBJECT_COLLEGE,), _is_str_or_none),
+    "lateral_entry": FactKeySpec("lateral_entry", (_SUBJECT_COLLEGE,), _is_bool),
+    "website": FactKeySpec("website", (_SUBJECT_COLLEGE,), _is_str_or_none),
+    "admission_url": FactKeySpec("admission_url", (_SUBJECT_COLLEGE,), _is_str_or_none),
+    "eligibility_notes": FactKeySpec("eligibility_notes", (_SUBJECT_COLLEGE,), _is_str_or_none),
+}
+
+
+def _scope_covers(authority_scope: Sequence[str], subject_type: str, fact_key: str) -> bool:
+    """A scope entry is ``"<subject>.<key>"``, ``"<subject>.*"`` or ``"*"``."""
+    qualified = f"{subject_type}.{fact_key}"
+    for entry in authority_scope:
+        if entry == "*" or entry == qualified:
+            return True
+        if entry.endswith(".*") and qualified.startswith(entry[:-1]):
+            return True
+    return False
+
+
+# --- evidence sources (fix 5: (url, fingerprint) identity, reuse on refetch)
+
+def fingerprint_content(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def get_or_create_evidence_source(
+    db: Session,
+    *,
+    url: str,
+    content: str,
+    publisher: Optional[str] = None,
+    source_class: str = SOURCE_CLASS_OFFICIAL,
+    terms_status: str = TERMS_STATUS_PERMITTED,
+    authority_scope: Sequence[str] = (),
+) -> models.EvidenceSource:
+    """Reuse the existing source row when the same URL yields the same content.
+
+    Identity is ``(url, content_fingerprint)``: an unchanged re-fetch returns
+    the stored row; changed content creates a second row so the fact that was
+    recorded from the old content keeps pointing at it.
+    """
+    fingerprint = fingerprint_content(content)
+    existing = (
+        db.query(models.EvidenceSource)
+        .filter(
+            models.EvidenceSource.url == url,
+            models.EvidenceSource.content_fingerprint == fingerprint,
+        )
+        .first()
+    )
+    if existing is not None:
+        return existing
+
+    source = models.EvidenceSource(
+        url=url,
+        canonical_url=url,
+        publisher=publisher,
+        domain=urlsplit(url).hostname or "",
+        source_class=source_class,
+        retrieved_at=datetime.now(timezone.utc),
+        authority_scope=list(authority_scope),
+        content_fingerprint=fingerprint,
+        terms_status=terms_status,
+    )
+    db.add(source)
+    db.flush()
+    return source
+
+
+# --- writing facts ----------------------------------------------------------
+
+def record_verified_fact(
+    db: Session,
+    *,
+    subject_type: str,
+    subject_id: int,
+    fact_key: str,
+    value: Any,
+    url: str,
+    content: str,
+    authority_scope: Sequence[str],
+    publisher: Optional[str] = None,
+    source_class: str = SOURCE_CLASS_OFFICIAL,
+    terms_status: str = TERMS_STATUS_PERMITTED,
+    academic_year: str = CYCLE_INDEPENDENT,
+    effective_from: Optional[datetime] = None,
+    effective_to: Optional[datetime] = None,
+    confidence: Optional[float] = None,
+) -> models.VerifiedFact:
+    """Record one verified fact from an official, permitted source.
+
+    Fails closed at every gate: the source must be official and permitted and
+    on the allowlist, the ``fact_key`` must be in ``FACT_KEYS`` with a
+    correctly typed value, the subject row must exist, and the fact must be
+    inside the source's ``authority_scope``. Any violation raises
+    ``ValueError`` and writes nothing.
+
+    The value is always stored as ``{"value": X}`` so an explicit ``None``
+    survives JSON round-trips. A pre-existing ``current`` fact for the same
+    subject/key/year is marked ``superseded`` (facts are never overwritten).
+    """
+    if source_class != SOURCE_CLASS_OFFICIAL:
+        raise ValueError("A verified fact requires an official source (source_class='official')")
+    if terms_status != TERMS_STATUS_PERMITTED:
+        raise ValueError("A verified fact requires permitted storage/use (terms_status='permitted')")
+
+    canonical_url = validate_official_url(url)
+
+    spec = FACT_KEYS.get(fact_key)
+    if spec is None:
+        raise ValueError(f"Unknown fact_key '{fact_key}' — only FACT_KEYS may be recorded")
+    if subject_type not in spec.subject_types:
+        raise ValueError(f"Fact '{fact_key}' does not apply to subject type '{subject_type}'")
+    if not spec.check(value):
+        raise ValueError(f"Fact '{fact_key}' does not accept a value of this type")
+
+    subject_model = {
+        _SUBJECT_SCHOLARSHIP: models.Scholarship,
+        _SUBJECT_COLLEGE: models.College,
+    }[subject_type]
+    if db.query(subject_model).filter(subject_model.id == subject_id).first() is None:
+        raise ValueError(f"No {subject_type} row with id {subject_id}")
+
+    if not _scope_covers(authority_scope, subject_type, fact_key):
+        raise ValueError(
+            f"Source authority_scope does not cover '{subject_type}.{fact_key}'"
+        )
+
+    source = get_or_create_evidence_source(
+        db,
+        url=canonical_url,
+        content=content,
+        publisher=publisher,
+        source_class=source_class,
+        terms_status=terms_status,
+        authority_scope=authority_scope,
+    )
+
+    now = datetime.now(timezone.utc)
+    previous = (
+        db.query(models.VerifiedFact)
+        .filter(
+            models.VerifiedFact.subject_type == subject_type,
+            models.VerifiedFact.subject_id == subject_id,
+            models.VerifiedFact.fact_key == fact_key,
+            models.VerifiedFact.effective_academic_year == academic_year,
+            models.VerifiedFact.verification_status == "current",
+        )
+        .all()
+    )
+    for old in previous:
+        old.verification_status = "superseded"
+        old.effective_to = old.effective_to or now
+
+    fact = models.VerifiedFact(
+        subject_type=subject_type,
+        subject_id=subject_id,
+        fact_key=fact_key,
+        value_json={"value": value},
+        evidence_source_id=source.id,
+        effective_academic_year=academic_year or CYCLE_INDEPENDENT,
+        effective_from=effective_from,
+        effective_to=effective_to,
+        verified_at=now,
+        verification_status="current",
+        supersedes_fact_id=previous[-1].id if previous else None,
+        confidence=confidence,
+    )
+    db.add(fact)
+    db.commit()
+    db.refresh(fact)
+    return fact
+
+
+# --- reading facts back -----------------------------------------------------
+
+def _as_utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
+def _is_expired(effective_to: Optional[datetime], now: datetime) -> bool:
+    return effective_to is not None and _as_utc(effective_to) <= _as_utc(now)
+
+
+@dataclass
+class ResolvedOpportunity:
+    """A scholarship/college row plus the verified facts that override it.
+
+    ``facts`` holds unwrapped values (``value_json["value"]``);
+    ``applied_fields`` maps model field names to the values actually used for
+    decisions. ``verified`` is True only when at least one applicable current
+    fact was found; a row with no facts is reported exactly as the unverified
+    local directory stores it.
+    """
+
+    subject_type: str
+    subject_id: int
+    row: Any = field(repr=False)
+    facts: dict[str, Any]
+    applied_fields: dict[str, Any]
+    verified: bool
+    academic_year: str
+    evidence_urls: tuple[str, ...]
+    source_names: tuple[str, ...]
+    verified_at: Optional[datetime]
+
+    @property
+    def view(self) -> "_ResolvedView":
+        return _ResolvedView(self.row, self)
+
+
+class _ResolvedView:
+    """Read-only duck-typed view: verified fact values override stored fields.
+
+    The eligibility engine, ranking and answer composers keep reading plain
+    attributes (``state``, ``max_family_income``...); this view transparently
+    serves a verified value when one exists and the stored row otherwise.
+    """
+
+    __slots__ = ("_row", "_resolved")
+
+    def __init__(self, row: Any, resolved: "ResolvedOpportunity") -> None:
+        object.__setattr__(self, "_row", row)
+        object.__setattr__(self, "_resolved", resolved)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("Resolved views are read-only")
+
+    @property
+    def row(self) -> Any:
+        return self._row
+
+    @property
+    def resolved(self) -> "ResolvedOpportunity":
+        return self._resolved
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "is_verified":
+            return self._resolved.verified
+        applied = self._resolved.applied_fields
+        if name in applied:
+            return applied[name]
+        return getattr(self._row, name)
+
+
+def _unwrap(fact: models.VerifiedFact) -> Any:
+    """Unwrap ``{"value": X}``; a malformed envelope is ignored, never guessed."""
+    wrapped = fact.value_json
+    if isinstance(wrapped, dict) and "value" in wrapped:
+        return wrapped["value"]
+    return None
+
+
+def resolve_opportunity(
+    db: Session,
+    row: Any,
+    *,
+    subject_type: str,
+    academic_year: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> ResolvedOpportunity:
+    """Read the applicable verified facts for one row.
+
+    Selection per fact key: a ``current`` fact whose
+    ``effective_academic_year`` equals the requested ``academic_year`` wins;
+    otherwise a ``cycle_independent`` fact is used. Facts whose
+    ``effective_to`` has passed are ignored. A ``category`` fact stored as a
+    list is joined to ``"SC/ST"`` form so the eligibility engine's existing
+    token rules apply unchanged.
+    """
+    now = now or datetime.now(timezone.utc)
+    subject_id = getattr(row, "id", None)
+
+    candidates = (
+        db.query(models.VerifiedFact, models.EvidenceSource)
+        .join(
+            models.EvidenceSource,
+            models.VerifiedFact.evidence_source_id == models.EvidenceSource.id,
+        )
+        .filter(
+            models.VerifiedFact.subject_type == subject_type,
+            models.VerifiedFact.subject_id == subject_id,
+            models.VerifiedFact.verification_status == "current",
+        )
+        .all()
+    )
+
+    chosen: dict[str, tuple[models.VerifiedFact, models.EvidenceSource]] = {}
+    for fact, source in candidates:
+        if _is_expired(fact.effective_to, now):
+            continue
+        year = fact.effective_academic_year or CYCLE_INDEPENDENT
+        if academic_year is not None:
+            if year not in (academic_year, CYCLE_INDEPENDENT):
+                continue  # a fact for a different cycle
+            better = year == academic_year
+        else:
+            if year != CYCLE_INDEPENDENT:
+                continue  # cycle-specific, and no cycle was requested
+            better = True
+        current = chosen.get(fact.fact_key)
+        if current is None or better:
+            chosen[fact.fact_key] = (fact, source)
+
+    facts: dict[str, Any] = {}
+    applied: dict[str, Any] = {}
+    urls: list[str] = []
+    names: list[str] = []
+    verified_at: Optional[datetime] = None
+    for key, (fact, source) in chosen.items():
+        value = _unwrap(fact)
+        facts[key] = value
+        if key == "category" and isinstance(value, list):
+            value = "/".join(value)
+        applied[FACT_KEYS[key].field_name] = value
+        if source.url not in urls:
+            urls.append(source.url)
+        name = source.publisher or source.domain
+        if name not in names:
+            names.append(name)
+        if fact.verified_at is not None and (
+            verified_at is None or _as_utc(fact.verified_at) > _as_utc(verified_at)
+        ):
+            verified_at = fact.verified_at
+
+    resolved = ResolvedOpportunity(
+        subject_type=subject_type,
+        subject_id=subject_id,
+        row=row,
+        facts=facts,
+        applied_fields=applied,
+        verified=bool(chosen),
+        academic_year=academic_year or CYCLE_INDEPENDENT,
+        evidence_urls=tuple(urls),
+        source_names=tuple(names),
+        verified_at=verified_at,
+    )
+    return resolved
+
+
+def resolve_many(
+    db: Session,
+    rows: Sequence[Any],
+    *,
+    subject_type: str,
+    academic_year: Optional[str] = None,
+) -> list[ResolvedOpportunity]:
+    return [
+        resolve_opportunity(db, row, subject_type=subject_type, academic_year=academic_year)
+        for row in rows
+    ]
+
+
+def resolution_reference(resolved: ResolvedOpportunity) -> Optional[EvidenceReference]:
+    """The citation for a resolved opportunity, or None when nothing is verified."""
+    if not resolved.verified:
+        return None
+    return EvidenceReference(
+        kind=VERIFIED_FACT_KIND,
+        source_name=", ".join(resolved.source_names) or "official source",
+        authority=OFFICIAL_AUTHORITY,
+        note=(
+            "Backed by verified facts from an official source"
+            + (
+                f", last checked {resolved.verified_at.date().isoformat()}"
+                if resolved.verified_at is not None
+                else ""
+            )
+            + "."
+        ),
+        url=resolved.evidence_urls[0] if resolved.evidence_urls else None,
+        verified_at=resolved.verified_at,
+        academic_year=resolved.academic_year,
     )

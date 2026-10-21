@@ -35,7 +35,15 @@ from app.services.eligibility import (
     EligibilityStatus,
     evaluate,
 )
-from app.services.evidence import EvidenceReference, local_directory_record
+from app.services.evidence import (
+    LOCAL_DIRECTORY_KIND,
+    UNVERIFIED_DIRECTORY_CAVEAT,
+    EvidenceReference,
+    ResolvedOpportunity,
+    local_directory_record,
+    resolution_reference,
+    resolve_many,
+)
 from app.services.recommendation import status_rank
 from app.services.student_context import StudentContext
 
@@ -120,6 +128,7 @@ class CounsellorScholarship:
     next_actions: list[str]
     uncertainty: list[str]
     evidence: EvidenceReference
+    is_verified: bool = False
 
 
 @dataclass
@@ -135,6 +144,7 @@ class CounsellorCollege:
     why_relevant: list[str]
     uncertainty: list[str]
     evidence: EvidenceReference
+    is_verified: bool = False
 
 
 @dataclass
@@ -366,20 +376,27 @@ def _scholarship_uncertainty(
             f"Deadline recorded as {scholarship.deadline}; confirm the current cycle "
             "on the official portal."
         )
-    notes.append(evidence.note)
+    notes.append(evidence.note if evidence.kind != LOCAL_DIRECTORY_KIND else UNVERIFIED_DIRECTORY_CAVEAT)
     return notes[:_MAX_UNCERTAINTY_PER_ITEM]
 
 
+def _scholarship_evidence(
+    scholarship: models.Scholarship, resolved: ResolvedOpportunity
+) -> EvidenceReference:
+    return resolution_reference(resolved) or local_directory_record(
+        source_name="local scholarship directory", url=scholarship.apply_link
+    )
+
+
 def _scholarship_view(
-    scholarship: models.Scholarship,
+    resolved: ResolvedOpportunity,
     assessment: EligibilityAssessment,
     context: StudentContext,
     question_tokens: Sequence[str],
     preference_tokens: Sequence[str],
 ) -> CounsellorScholarship:
-    evidence = local_directory_record(
-        source_name="local scholarship directory", url=scholarship.apply_link
-    )
+    scholarship = resolved.view
+    evidence = _scholarship_evidence(scholarship.row, resolved)
     text = _scheme_text(scholarship)
     return CounsellorScholarship(
         scholarship_id=scholarship.id,
@@ -399,39 +416,45 @@ def _scholarship_view(
         next_actions=_scholarship_actions(scholarship, assessment, context),
         uncertainty=_scholarship_uncertainty(scholarship, assessment, evidence),
         evidence=evidence,
+        is_verified=resolved.verified,
     )
 
 
-def _excluded_view(scholarship: models.Scholarship, assessment: EligibilityAssessment):
+def _excluded_view(resolved: ResolvedOpportunity, assessment: EligibilityAssessment):
     return ExcludedOpportunity(
-        scholarship_id=scholarship.id,
-        title=scholarship.title,
+        scholarship_id=resolved.subject_id,
+        title=resolved.view.title,
         status=assessment.status.value,
         reasons=[criterion.reason for criterion in assessment.failed],
     )
 
 
-def _scholarship_section(db: Session, context: StudentContext, tokens: Sequence[str]):
+def _scholarship_section(
+    db: Session, context: StudentContext, tokens: Sequence[str], academic_year: Optional[str] = None
+):
     rows = (
         db.query(models.Scholarship)
         .filter(models.Scholarship.is_active.is_(True))
         .limit(_MAX_DIRECTORY_ROWS)
         .all()
     )
-    assessed = [(row, evaluate(context.profile, row)) for row in rows]
+    resolved_rows = resolve_many(
+        db, rows, subject_type="scholarship", academic_year=academic_year
+    )
+    assessed = [(rv, evaluate(context.profile, rv.view)) for rv in resolved_rows]
 
-    offered = [(row, a) for row, a in assessed if a.status is not EligibilityStatus.NOT_ELIGIBLE]
-    refused = [(row, a) for row, a in assessed if a.status is EligibilityStatus.NOT_ELIGIBLE]
+    offered = [(rv, a) for rv, a in assessed if a.status is not EligibilityStatus.NOT_ELIGIBLE]
+    refused = [(rv, a) for rv, a in assessed if a.status is EligibilityStatus.NOT_ELIGIBLE]
 
     offered.sort(
         key=lambda pair: (
             status_rank(pair[1].status.value),
             -pair[1].score,
-            -len(_matches(_scheme_text(pair[0]), tokens)),
-            pair[0].id or 0,
+            -len(_matches(_scheme_text(pair[0].view), tokens)),
+            pair[0].subject_id or 0,
         )
     )
-    refused.sort(key=lambda pair: (-pair[1].score, pair[0].id or 0))
+    refused.sort(key=lambda pair: (-pair[1].score, pair[0].subject_id or 0))
 
     return offered, refused
 
@@ -490,11 +513,9 @@ def _college_why(
     return reasons
 
 
-def _college_uncertainty(college: models.College, level_checked: Optional[bool]) -> list[str]:
-    evidence = local_directory_record(
-        source_name="local college directory",
-        url=college.admission_url or college.website,
-    )
+def _college_uncertainty(
+    college: models.College, level_checked: Optional[bool], evidence: EvidenceReference
+) -> list[str]:
     notes: list[str] = []
     if college.lateral_entry:
         notes.append(
@@ -508,18 +529,19 @@ def _college_uncertainty(college: models.College, level_checked: Optional[bool])
             "The directory does not describe courses for this education level, so "
             "level relevance could not be checked."
         )
-    notes.append(evidence.note)
+    notes.append(evidence.note if evidence.kind != LOCAL_DIRECTORY_KIND else UNVERIFIED_DIRECTORY_CAVEAT)
     return notes
 
 
 def _college_view(
-    college: models.College,
+    resolved: ResolvedOpportunity,
     level_checked: Optional[bool],
     context: StudentContext,
     question_tokens: Sequence[str],
     preference_tokens: Sequence[str],
 ) -> CounsellorCollege:
-    evidence = local_directory_record(
+    college = resolved.view
+    evidence = resolution_reference(resolved) or local_directory_record(
         source_name="local college directory",
         url=college.admission_url or college.website,
     )
@@ -539,8 +561,9 @@ def _college_view(
             _matches(text, question_tokens),
             _matches(text, preference_tokens),
         ),
-        uncertainty=_college_uncertainty(college, level_checked),
+        uncertainty=_college_uncertainty(college, level_checked, evidence),
         evidence=evidence,
+        is_verified=resolved.verified,
     )
 
 
@@ -560,6 +583,7 @@ def _college_section(
     context: StudentContext,
     question_tokens: Sequence[str],
     preference_tokens: Sequence[str],
+    academic_year: Optional[str] = None,
 ) -> CollegeSection:
     order = _state_order(context)
     query = db.query(models.College).filter(
@@ -569,24 +593,25 @@ def _college_section(
     if order:
         query = query.filter(models.College.state.in_(order))
     rows = query.order_by(models.College.name).limit(_MAX_DIRECTORY_ROWS).all()
+    resolved_rows = resolve_many(db, rows, subject_type="college", academic_year=academic_year)
 
     level_key = _level_key(context.profile.education_level)
-    kept: list[tuple[models.College, Optional[bool]]] = []
+    kept: list[tuple[ResolvedOpportunity, Optional[bool]]] = []
     uncheckable_level = False
     level_filtered = 0
-    for college in rows:
-        verdict = _college_matches_level(college, level_key)
+    for rv in resolved_rows:
+        verdict = _college_matches_level(rv.view, level_key)
         if verdict is None:
             uncheckable_level = True
         elif verdict is False:
             level_filtered += 1
             continue
-        kept.append((college, verdict))
+        kept.append((rv, verdict))
 
     tokens = [*question_tokens, *preference_tokens]
 
-    def sort_key(pair: tuple[models.College, Optional[bool]]):
-        college = pair[0]
+    def sort_key(pair: tuple[ResolvedOpportunity, Optional[bool]]):
+        college = pair[0].view
         rank = order.index(college.state) if college.state in order else len(order)
         return (
             rank,
@@ -596,8 +621,8 @@ def _college_section(
 
     kept.sort(key=sort_key)
     views = [
-        _college_view(college, verdict, context, question_tokens, preference_tokens)
-        for college, verdict in kept
+        _college_view(rv, verdict, context, question_tokens, preference_tokens)
+        for rv, verdict in kept
     ]
     return CollegeSection(
         colleges=views,
@@ -615,12 +640,21 @@ def answer(
     db: Session,
     *,
     limit: int = 5,
+    academic_year: Optional[str] = None,
 ) -> CounsellingAnswer:
-    """Build one grounded answer from the local directory only."""
+    """Build one grounded answer from the local directory plus verified facts.
+
+    ``academic_year`` selects year-specific verified facts; without it only
+    cycle-independent facts override stored directory fields.
+    """
     question_tokens = _question_keywords(question)
     preference_tokens = _preference_tokens(context)
-    offered, refused = _scholarship_section(db, context, [*question_tokens, *preference_tokens])
-    college_section = _college_section(db, context, question_tokens, preference_tokens)
+    offered, refused = _scholarship_section(
+        db, context, [*question_tokens, *preference_tokens], academic_year=academic_year
+    )
+    college_section = _college_section(
+        db, context, question_tokens, preference_tokens, academic_year=academic_year
+    )
     colleges = college_section.colleges
 
     # Gender is only a missing input when a retrieved scheme restricts by it.
@@ -631,11 +665,11 @@ def answer(
             missing_fields.append("gender")
 
     scholarships = [
-        _scholarship_view(row, assessment, context, question_tokens, preference_tokens)
-        for row, assessment in offered[:limit]
+        _scholarship_view(resolved, assessment, context, question_tokens, preference_tokens)
+        for resolved, assessment in offered[:limit]
     ]
     excluded = [
-        _excluded_view(row, assessment) for row, assessment in refused[:_MAX_EXCLUDED_ITEMS]
+        _excluded_view(resolved, assessment) for resolved, assessment in refused[:_MAX_EXCLUDED_ITEMS]
     ]
 
     # Excluded records are found data too: the directory answered "not
