@@ -52,6 +52,7 @@ def test_profile_round_trip(client, db_session):
             "family_income": 400000,
             "domicile_state": "Gujarat",
             "category": "OBC",
+            "gender": "female",
             "is_pwd": False,
             "entrance_exam_status": [{"exam": "GUJCET", "status": "appeared"}],
             "documents_available": ["income_certificate", "marksheet"],
@@ -61,6 +62,7 @@ def test_profile_round_trip(client, db_session):
     assert saved.status_code == 200
     body = saved.json()
     assert body["domicile_state"] == "Gujarat"
+    assert body["gender"] == "female"
     assert body["entrance_exam_status"] == [{"exam": "GUJCET", "status": "appeared"}]
     assert body["documents_available"] == ["income_certificate", "marksheet"]
     assert body["updated_at"] is not None
@@ -100,6 +102,7 @@ def test_unstated_pwd_and_marks_stay_null_not_false(client, db_session):
     assert body["marks_percent"] is None
     assert body["family_income"] is None
     assert body["domicile_state"] is None
+    assert body["gender"] is None
 
 
 def test_profiles_do_not_leak_between_users(client, db_session):
@@ -131,6 +134,9 @@ def test_unknown_document_exam_status_and_marks_are_rejected(client, db_session)
     )
     assert (
         client.put(PROFILE_URL, headers=headers, json={"marks_percent": 120}).status_code == 422
+    )
+    assert (
+        client.put(PROFILE_URL, headers=headers, json={"gender": "unknown"}).status_code == 422
     )
 
 

@@ -23,6 +23,7 @@ PROFILE_FIELDS = (
     "family_income",
     "domicile_state",
     "category",
+    "gender",
     "is_pwd",
     "entrance_exam_status",
     "documents_available",
@@ -39,6 +40,8 @@ PREFERENCE_FIELDS = (
 )
 
 # Profile inputs eligibility can use, in the order they are reported back.
+# ``gender`` is intentionally absent: it is reported only when a retrieved
+# scheme actually restricts by gender (counsellor.answer), not on every answer.
 ELIGIBILITY_INPUTS = (
     "education_level",
     "domicile_state",
@@ -98,6 +101,7 @@ def build_context(
         marks_percent=profile_values["marks_percent"],
         family_income=profile_values["family_income"],
         is_pwd=profile_values["is_pwd"],
+        gender=profile_values["gender"],
     )
 
     preferences = Preferences(

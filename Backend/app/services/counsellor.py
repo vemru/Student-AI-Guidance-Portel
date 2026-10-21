@@ -623,6 +623,13 @@ def answer(
     college_section = _college_section(db, context, question_tokens, preference_tokens)
     colleges = college_section.colleges
 
+    # Gender is only a missing input when a retrieved scheme restricts by it.
+    # Listing it on every answer would ask for sensitive data unnecessarily.
+    missing_fields = list(context.missing_fields)
+    if any("gender" in assessment.missing_inputs for _, assessment in offered):
+        if "gender" not in missing_fields:
+            missing_fields.append("gender")
+
     scholarships = [
         _scholarship_view(row, assessment, context, question_tokens, preference_tokens)
         for row, assessment in offered[:limit]
@@ -640,7 +647,7 @@ def answer(
     next_actions: list[str] = []
     if scholarships:
         next_actions.extend(scholarships[0].next_actions[:2])
-    for missing in context.missing_fields:
+    for missing in missing_fields:
         next_actions.append(
             f"Add your {missing.replace('_', ' ')} to your profile for a definite answer."
         )
@@ -695,7 +702,7 @@ def answer(
     return CounsellingAnswer(
         question=question,
         profile_summary=_profile_summary(context),
-        missing_profile_fields=list(context.missing_fields),
+        missing_profile_fields=list(missing_fields),
         data_status=data_status,
         live_research_used=False,
         scholarships=scholarships,

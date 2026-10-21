@@ -12,14 +12,15 @@ Hard rules (planning-files/PRD.md, ARCHITECTURE.md, THREAT_MODEL.md):
   better than ``potentially_eligible`` — or ``insufficient_verified_data``
   when the undecidable criterion is a gate that decides whether the scheme
   applies to the student at all (domicile state, category, education level,
-  PWD-only), or when the gap is in the scheme's own unrecorded rule
+  PWD-only, gender), or when the gap is in the scheme's own unrecorded rule
   (``scheme.*`` missing inputs), which is not the student's to close.
 - Fields the opportunity record itself does not state are also unknown, never
   a permissive default.
 - A stated value is only comparable through the controlled vocabularies below
-  (``_EDUCATION_LEVEL_ALIASES``, ``_CATEGORY_ALIASES``). Exact matches on those
-  tables are deterministic comparisons; vocabulary that is not recognised is a
-  data gap (``insufficient_verified_data``), never a decided failure.
+  (``_EDUCATION_LEVEL_ALIASES``, ``_CATEGORY_ALIASES``, ``_GENDER_ALIASES``).
+  Exact matches on those tables are deterministic comparisons; vocabulary that
+  is not recognised is a data gap (``insufficient_verified_data``), never a
+  decided failure.
 
 The criterion registry (``_CRITERION_CHECKS``) is the extension seam:
 admission-pathway criteria derived from ``education_pathways.requirements_json``
@@ -58,6 +59,7 @@ class StudentProfile:
     marks_percent: Optional[float] = None
     family_income: Optional[int] = None
     is_pwd: Optional[bool] = None
+    gender: Optional[str] = None
 
 
 @dataclass
@@ -69,7 +71,7 @@ class CriterionAssessment:
     that has to be supplied before the criterion can be decided.
 
     ``gate`` marks a criterion that decides whether the scheme applies to the
-    student at all (state, category, education level, PWD-only). An undecided
+    student at all (state, category, education level, PWD-only, gender). An undecided
     gate makes the whole assessment ``insufficient_verified_data`` instead of
     ``potentially_eligible``; the flag lives on the assessment so the registry
     stays the extension seam.
@@ -219,6 +221,23 @@ _CATEGORY_ALIASES: dict[str, str] = {
     "economically weaker section": "ews",
     "minority": "minority",
     "minorities": "minority",
+}
+
+_GENDER_ALIASES: dict[str, str] = {
+    "female": "female",
+    "woman": "female",
+    "women": "female",
+    "girl": "female",
+    "girls": "female",
+    "male": "male",
+    "man": "male",
+    "men": "male",
+    "boy": "male",
+    "boys": "male",
+    "other": "other",
+    "non-binary": "other",
+    "nonbinary": "other",
+    "non binary": "other",
 }
 
 
@@ -427,6 +446,53 @@ def _check_pwd(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
     return _fail("PWD Status", weight, "Exclusively for PWD candidates")
 
 
+def _check_gender(profile: StudentProfile, scheme: Any) -> CriterionAssessment:
+    """Gender is a gate, not a ranking signal.
+
+    A NULL scholarship value means open to all. The criterion carries weight
+    0.0 so adding it does not change existing match scores; it still decides
+    eligibility and can make the overall status ``insufficient_verified_data``.
+    """
+    weight = 0.0
+    raw_scheme = getattr(scheme, "gender_eligibility", None)
+    scheme_gender = _norm(raw_scheme)
+    if scheme_gender is None or scheme_gender in {"all", "any", "open"}:
+        return _pass_("Gender", weight, "Open to all genders")
+
+    scheme_known = _GENDER_ALIASES.get(scheme_gender)
+    if scheme_known is None:
+        return _unknown(
+            "Gender", weight,
+            f"The scheme record states gender eligibility '{raw_scheme}', which is not "
+            "a value this tool can confirm",
+            "scheme.gender_eligibility", gate=True,
+        )
+
+    profile_gender = _norm(profile.gender)
+    if profile_gender is None:
+        return _unknown(
+            "Gender", weight,
+            f"Restricted to {raw_scheme} candidates — your gender is not stated",
+            "gender", gate=True,
+        )
+    student_known = _GENDER_ALIASES.get(profile_gender)
+    if student_known is None:
+        return _unknown(
+            "Gender", weight,
+            f"'{profile.gender}' is not a gender this tool can confirm — check how it is "
+            "recorded",
+            "gender", gate=True,
+        )
+    if student_known == scheme_known:
+        return _pass_(
+            "Gender", weight, f"Matches the scheme's gender requirement ({raw_scheme})"
+        )
+    return _fail(
+        "Gender", weight,
+        f"Restricted to {raw_scheme} candidates — your profile does not match",
+    )
+
+
 _CRITERION_CHECKS: list[Callable[[StudentProfile, Any], CriterionAssessment]] = [
     _check_state,
     _check_category,
@@ -434,6 +500,7 @@ _CRITERION_CHECKS: list[Callable[[StudentProfile, Any], CriterionAssessment]] = 
     _check_income,
     _check_marks,
     _check_pwd,
+    _check_gender,
 ]
 
 
@@ -451,8 +518,9 @@ def evaluate(profile: StudentProfile, opportunity: Any) -> EligibilityAssessment
     """Assess one scholarship or pathway against the student profile.
 
     ``opportunity`` is duck-typed: any object exposing ``state``, ``category``,
-    ``education_level``, ``min_marks_percent``, ``max_family_income`` and
-    ``pwd_only`` works, which keeps this module independent of the ORM.
+    ``education_level``, ``min_marks_percent``, ``max_family_income``,
+    ``pwd_only`` and ``gender_eligibility`` works, which keeps this module
+    independent of the ORM.
 
     Callers own lifecycle filtering (for example ``is_active``); a passed
     opportunity is always assessed.

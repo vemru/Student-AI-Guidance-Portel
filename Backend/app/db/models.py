@@ -18,6 +18,7 @@ class Scholarship(Base):
     max_family_income = Column(Integer, nullable=True)  # Annual family income limit in INR
     category = Column(String(100), default="All")       # SC, ST, OBC, General, EWS, Minority, All
     pwd_only = Column(Boolean, default=False)           # Disability requirement flag
+    gender_eligibility = Column(String(20), nullable=True)  # None = open to all
 
     # Actionable Details
     amount = Column(String(100), nullable=True)         # e.g., "₹50,000 / year" or "Full Tuition"
@@ -110,6 +111,7 @@ class StudentProfile(Base):
     family_income = Column(Integer, nullable=True)
     domicile_state = Column(String(100), nullable=True)
     category = Column(String(100), nullable=True)
+    gender = Column(String(20), nullable=True)       # None = not stated
     is_pwd = Column(Boolean, nullable=True)          # None = not stated, not "no"
     entrance_exam_status = Column(JSON, nullable=True)   # [{"exam": str, "status": str}]
     documents_available = Column(JSON, nullable=True)    # [document kind]

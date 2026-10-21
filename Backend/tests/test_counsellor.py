@@ -37,6 +37,7 @@ def _scheme(**overrides):
         "max_family_income": 600000,
         "category": "All",
         "pwd_only": False,
+        "gender_eligibility": None,
         "amount": "₹50,000 per annum",
         "deadline": "2026-12-31",
         "apply_link": "https://scholarships.gov.in",
@@ -128,6 +129,95 @@ def test_counsellor_marks_a_fully_decided_scheme_eligible(client, db_session):
     assert scholarship["match_score"] == 100.0
     assert any("2026-12-31" in action for action in scholarship["next_actions"])
     assert body["missing_profile_fields"] == []
+
+
+def test_counsellor_marks_gender_restricted_scheme_eligible_for_matching_gender(
+    client, db_session
+):
+    headers = _auth_headers(client, db_session, email="gender-match@example.com")
+    _save_profile(client, headers, gender="female", family_income=300000)
+    db_session.add(
+        _scheme(
+            title="Girls Only Grant",
+            gender_eligibility="female",
+            max_family_income=None,
+        )
+    )
+    db_session.commit()
+
+    body = client.post(
+        ASK_URL, headers=headers, json={"question": "Which grants fit me?"}
+    ).json()
+
+    scholarship = body["scholarships"][0]
+    assert scholarship["status"] == "eligible"
+    gender = next(c for c in scholarship["criteria"] if c["name"] == "Gender")
+    assert gender["status"] == "eligible"
+    assert body["missing_profile_fields"] == []
+
+
+def test_counsellor_asks_for_gender_on_gender_restricted_scheme(client, db_session):
+    headers = _auth_headers(client, db_session, email="gender-missing@example.com")
+    _save_profile(client, headers, family_income=300000)
+    db_session.add(
+        _scheme(
+            title="Girls Only Grant",
+            gender_eligibility="female",
+            max_family_income=None,
+        )
+    )
+    db_session.commit()
+
+    body = client.post(
+        ASK_URL, headers=headers, json={"question": "Which grants fit me?"}
+    ).json()
+
+    scholarship = body["scholarships"][0]
+    assert scholarship["status"] == "insufficient_verified_data"
+    gender = next(c for c in scholarship["criteria"] if c["name"] == "Gender")
+    assert gender["status"] == "insufficient_verified_data"
+    assert gender["missing_inputs"] == ["gender"]
+    assert body["missing_profile_fields"] == ["gender"]
+    assert any("gender" in action.lower() for action in body["next_actions"])
+
+
+def test_counsellor_excludes_gender_restricted_scheme_for_non_matching_gender(
+    client, db_session
+):
+    headers = _auth_headers(client, db_session, email="gender-mismatch@example.com")
+    _save_profile(client, headers, gender="male", family_income=300000)
+    db_session.add(
+        _scheme(
+            title="Girls Only Grant",
+            gender_eligibility="female",
+            max_family_income=None,
+        )
+    )
+    db_session.commit()
+
+    body = client.post(
+        ASK_URL, headers=headers, json={"question": "Which grants fit me?"}
+    ).json()
+
+    assert body["scholarships"] == []
+    assert body["not_eligible_count"] == 1
+    assert body["excluded"][0]["title"] == "Girls Only Grant"
+    assert body["excluded"][0]["status"] == "not_eligible"
+    assert body["missing_profile_fields"] == []
+
+
+def test_counsellor_keeps_open_scheme_eligible_without_gender(client, db_session):
+    headers = _auth_headers(client, db_session, email="gender-open@example.com")
+    _save_profile(client, headers, family_income=300000)
+    db_session.add(_scheme(max_family_income=None))
+    db_session.commit()
+
+    body = client.post(
+        ASK_URL, headers=headers, json={"question": "Which grants fit me?"}
+    ).json()
+
+    assert body["scholarships"][0]["status"] == "eligible"
+    assert "gender" not in body["missing_profile_fields"]
 
 
 def test_counsellor_never_offers_reserved_schemes_to_an_unqualified_student(client, db_session):

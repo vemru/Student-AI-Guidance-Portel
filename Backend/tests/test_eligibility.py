@@ -5,7 +5,7 @@ dataclass, which proves `evaluate()` reads nothing but its two arguments and
 therefore cannot consult semantic similarity, an LLM, or a stored embedding.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.services.eligibility import (
     EligibilityStatus,
@@ -27,6 +27,7 @@ class FakeScholarship:
     min_marks_percent: float | None = 50.0
     max_family_income: int | None = 600000
     pwd_only: bool = False
+    gender_eligibility: str | None = None
     amount: str | None = "₹50,000 per annum"
     deadline: str | None = "2026-12-31"
     apply_link: str | None = "https://scholarships.gov.in"
@@ -40,6 +41,7 @@ FULL_PROFILE = StudentProfile(
     marks_percent=70.0,
     family_income=400000,
     is_pwd=False,
+    gender="female",
 )
 
 
@@ -193,6 +195,72 @@ def test_missing_pwd_status_on_pwd_only_scheme_is_insufficient_verified_data():
     assert assessment.missing_inputs == ["is_pwd"]
 
 
+# --- gender -----------------------------------------------------------------
+
+def test_gender_restricted_scheme_matching_gender_is_eligible():
+    profile = replace(FULL_PROFILE, gender="female")
+
+    assessment = evaluate(profile, FakeScholarship(gender_eligibility="female"))
+
+    assert assessment.status is EligibilityStatus.ELIGIBLE
+    assert _criterion(assessment, "Gender").status is EligibilityStatus.ELIGIBLE
+    assert assessment.score == 100.0
+
+
+def test_gender_restricted_scheme_non_matching_gender_is_not_eligible():
+    profile = replace(FULL_PROFILE, gender="male")
+
+    assessment = evaluate(profile, FakeScholarship(gender_eligibility="female"))
+
+    assert assessment.status is EligibilityStatus.NOT_ELIGIBLE
+    assert _criterion(assessment, "Gender").status is EligibilityStatus.NOT_ELIGIBLE
+
+
+def test_missing_gender_on_gender_restricted_scheme_is_insufficient_verified_data():
+    profile = replace(FULL_PROFILE, gender=None)
+
+    assessment = evaluate(profile, FakeScholarship(gender_eligibility="female"))
+
+    assert assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert assessment.eligible is False
+    assert assessment.missing_inputs == ["gender"]
+    gender = _criterion(assessment, "Gender")
+    assert gender.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert gender.missing_inputs == ["gender"]
+
+
+def test_open_scheme_needs_no_gender_input():
+    profile = replace(FULL_PROFILE, gender=None)
+
+    assessment = evaluate(profile, FakeScholarship(gender_eligibility=None))
+
+    assert assessment.status is EligibilityStatus.ELIGIBLE
+    assert _criterion(assessment, "Gender").status is EligibilityStatus.ELIGIBLE
+    assert "gender" not in assessment.missing_inputs
+
+
+def test_unrecognised_scheme_gender_is_insufficient_verified_data():
+    assessment = evaluate(FULL_PROFILE, FakeScholarship(gender_eligibility="unknown-value"))
+
+    assert assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert "scheme.gender_eligibility" in assessment.missing_inputs
+    assert _criterion(assessment, "Gender").status is (
+        EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    )
+
+
+def test_unrecognised_student_gender_is_insufficient_verified_data():
+    profile = replace(FULL_PROFILE, gender="genderfluid")
+
+    assessment = evaluate(profile, FakeScholarship(gender_eligibility="female"))
+
+    assert assessment.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert "gender" in assessment.missing_inputs
+    assert _criterion(assessment, "Gender").status is (
+        EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    )
+
+
 def test_empty_profile_on_open_scheme_is_insufficient_verified_data():
     assessment = evaluate(StudentProfile(), FakeScholarship())
 
@@ -306,8 +374,17 @@ def test_criterion_names_weights_and_order_are_stable():
         "Family Income",
         "Marks",
         "PWD Status",
+        "Gender",
     ]
-    assert [c.weight for c in assessment.criteria] == [20.0, 20.0, 20.0, 15.0, 15.0, 10.0]
+    assert [c.weight for c in assessment.criteria] == [
+        20.0,
+        20.0,
+        20.0,
+        15.0,
+        15.0,
+        10.0,
+        0.0,
+    ]
 
 
 # --- vocabulary: a mismatch is not automatically a decided failure ----------

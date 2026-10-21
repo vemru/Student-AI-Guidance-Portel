@@ -16,6 +16,9 @@ class ScholarshipBase(BaseModel):
     max_family_income: Optional[int] = None
     category: str
     pwd_only: bool
+    # Tolerant on purpose: legacy/external rows may use aliases; the
+    # eligibility engine normalizes them, and NULL means open to all.
+    gender_eligibility: Optional[str] = Field(None, max_length=20, examples=["female"])
     amount: Optional[str] = None
     deadline: Optional[str] = None
     apply_link: Optional[str] = None
@@ -37,6 +40,7 @@ class ScholarshipUpdate(BaseModel):
     max_family_income: Optional[int] = None
     category: Optional[str] = None
     pwd_only: Optional[bool] = None
+    gender_eligibility: Optional[str] = Field(None, max_length=20)
     amount: Optional[str] = None
     deadline: Optional[str] = None
     apply_link: Optional[str] = None
@@ -172,6 +176,7 @@ DocumentKind = Literal[
 ]
 CollegeType = Literal["government", "private", "aided"]
 RiskSensitivity = Literal["low", "medium", "high"]
+Gender = Literal["female", "male", "other"]
 
 ShortText = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 
@@ -198,6 +203,7 @@ class StudentProfileUpsert(BaseModel):
     family_income: Optional[int] = Field(None, ge=0, examples=[400000])
     domicile_state: Optional[str] = Field(None, max_length=100, examples=["Gujarat"])
     category: Optional[str] = Field(None, max_length=100, examples=["OBC"])
+    gender: Optional[Gender] = Field(None, examples=["female"])
     is_pwd: Optional[bool] = None
     entrance_exam_status: Optional[list[EntranceExamStatus]] = None
     documents_available: Optional[list[DocumentKind]] = None

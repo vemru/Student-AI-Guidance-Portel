@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_db
 from app.db import models
+from app.db.schemas import Gender
 from app.services.ai_guidance import generate_guidance
 from app.services.recommendation import (
     StudentProfile,
@@ -35,6 +36,11 @@ class StudentProfileInput(BaseModel):
     marks_percent: float = Field(0.0, ge=0, le=100, examples=[72.5], description="Latest academic percentage")
     family_income: Optional[int] = Field(None, ge=0, examples=[450000], description="Annual family income in INR")
     is_pwd: bool = Field(False, description="Person with Disability")
+    gender: Optional[Gender] = Field(
+        None,
+        examples=["female"],
+        description="female / male / other; omit if not stated",
+    )
 
 
 class CriterionDetail(BaseModel):
@@ -113,6 +119,7 @@ def recommend_scholarships(
         marks_percent=payload.marks_percent,
         family_income=payload.family_income,
         is_pwd=payload.is_pwd,
+        gender=payload.gender,
     )
 
     all_scholarships = db.query(models.Scholarship).all()
@@ -186,6 +193,7 @@ async def get_ai_guidance(
         marks_percent=payload.profile.marks_percent,
         family_income=payload.profile.family_income,
         is_pwd=payload.profile.is_pwd,
+        gender=payload.profile.gender,
     )
 
     # Full rule-ranked list (not top-5) so eligible-first rerank sees all.

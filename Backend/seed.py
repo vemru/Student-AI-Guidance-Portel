@@ -161,6 +161,7 @@ def seed_data() -> None:
             max_family_income=800000,
             category="All",
             pwd_only=False,
+            gender_eligibility="female",
             amount="₹50,000 / year",
             deadline="2026-12-31",
             apply_link="https://www.aicte-india.org/schemes/students-development-schemes/PRAGATI",

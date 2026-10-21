@@ -56,6 +56,33 @@ def test_missing_income_is_potentially_eligible_not_eligible(client, db_session)
     assert income["missing_inputs"] == ["family_income"]
 
 
+def test_gender_restricted_scheme_requires_gender(client, db_session):
+    db_session.add(
+        _scheme(
+            title="Girls Only Grant",
+            gender_eligibility="female",
+            max_family_income=None,
+        )
+    )
+    db_session.commit()
+
+    missing = client.post("/api/v1/recommendations", json=_profile()).json()["results"][0]
+    assert missing["status"] == "insufficient_verified_data"
+    assert missing["eligible"] is False
+    gender = next(c for c in missing["criteria"] if c["name"] == "Gender")
+    assert gender["missing_inputs"] == ["gender"]
+
+    matched = client.post(
+        "/api/v1/recommendations", json=_profile(gender="female")
+    ).json()["results"][0]
+    assert matched["status"] == "eligible"
+
+    mismatched = client.post(
+        "/api/v1/recommendations", json=_profile(gender="male")
+    ).json()["results"][0]
+    assert mismatched["status"] == "not_eligible"
+
+
 def test_eligible_only_excludes_potentially_eligible(client, db_session):
     db_session.add(_scheme())
     db_session.commit()
