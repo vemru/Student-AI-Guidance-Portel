@@ -17,12 +17,10 @@ DEDUP_THRESHOLD = 0.92
 
 async def fetch_gov_api_data():
     """
-    Simulates fetching data from Government APIs (NSP, Digital Gujarat, MahaDBT).
-    In reality, these portals block scraping and do not offer public APIs, 
-    so this loads a static JSON payload simulating a standardized Gov API response.
+    Load sample scholarship and college data from a local fixture file (real_data.json).
+    This is local development data, not a live government sync.
     """
-    logger.info("Connecting to National Scholarship Portal (NSP) API...")
-    await asyncio.sleep(1.5)  # Simulate network latency
+    logger.info("Loading local sample data from real_data.json...")
     
     # Path to our mock external data payload
     file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), "real_data.json")
@@ -30,10 +28,10 @@ async def fetch_gov_api_data():
     try:
         with open(file_path, "r") as f:
             data = json.load(f)
-            logger.info("Successfully fetched %d records from external sources.", len(data.get("scholarships", [])))
+            logger.info("Loaded %d sample records from real_data.json.", len(data.get("scholarships", [])))
             return data
     except Exception as e:
-        logger.error(f"Failed to fetch external data: {e}")
+        logger.error(f"Failed to load external fixture data: {e}")
         return {"scholarships": [], "colleges": []}
 
 @router.post("/sync")
@@ -42,8 +40,9 @@ async def sync_external_data(
     _: User = Depends(get_current_admin_user),
 ):
     """
-    Trigger a synchronization job to fetch the latest scholarships and colleges
-    from external Government portals.
+    Import sample scholarships and colleges from local fixture data (real_data.json).
+    This loads bundled local fixture data for testing and development, not a live
+    government portal synchronization.
 
     Dedup policy (decision: quarantine, not silent skip):
     - exact title/name match -> skip (unchanged)
@@ -65,7 +64,7 @@ async def sync_external_data(
     # Pre-embed incoming payloads in one batch each (quota-friendly).
     incoming_s = data.get("scholarships", [])
     incoming_c = data.get("colleges", [])
-    s_texts = [
+    s_texts = [\
         emb.build_scholarship_text(
             {"title": s.get("title", ""), "provider": s.get("provider", ""),
              "description": s.get("description", ""), "education_level": s.get("education_level", ""),
@@ -147,12 +146,12 @@ async def sync_external_data(
 
     return {
         "status": "success",
-        "message": "Data synchronized with National Scholarship Portal (NSP) and State DBT portals.",
+        "message": "Sample data loaded from local fixture (real_data.json). Not a live government portal sync.",
         "details": {
             "new_scholarships_synced": added_scholarships,
             "new_colleges_synced": added_colleges,
             "quarantined_scholarships": quarantined_scholarships,
             "duplicate_colleges_skipped": duplicate_colleges_skipped,
-            "source": "Mocked Gov API Payload (real_data.json)"
+            "source": "Local development fixture (real_data.json)"
         }
     }

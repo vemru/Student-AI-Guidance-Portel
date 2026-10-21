@@ -336,3 +336,20 @@ def test_build_prompt_omits_sensitive_profile_data():
     assert "General Merit Scholarship" in prompt
     assert "https://scholarships.gov.in/apply" in prompt
     assert "must NEVER be phrased as 'you can apply'" in prompt
+
+
+def test_external_sync_message_does_not_claim_live_government_sync(client, db_session):
+    headers = _admin_headers(db_session, client)
+    with patch.object(emb.settings, "openrouter_api_key", ""):
+        res = client.post("/api/v1/external/sync", headers=headers)
+    assert res.status_code == 200
+    body = res.json()
+    message = body.get("message", "")
+    details = body.get("details", {})
+    source = details.get("source", "")
+
+    # Message must explicitly indicate local fixture data and NOT claim live government sync
+    assert "not a live government" in message.lower() or "not a live" in message.lower()
+    assert "national scholarship portal (nsp) and state dbt" not in message.lower()
+    assert "real_data.json" in message
+    assert "real_data.json" in source
