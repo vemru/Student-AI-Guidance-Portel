@@ -30,6 +30,7 @@ from app.services.evidence import (
     validate_official_url,
     is_official_domain_confirmed,
     fingerprint_content,
+    record_verified_fact,
     create_pathway_with_verified_fact,
     _is_valid_pathway_requirements,
 )
@@ -100,6 +101,12 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
         help="JSON file containing eligible branch mappings",
     )
     parser.add_argument(
+        "--supersede",
+        action="store_true",
+        default=False,
+        help="Allow superseding an existing pathway row and verified fact for the cycle",
+    )
+    parser.add_argument(
         "--write",
         action="store_true",
         default=False,
@@ -117,14 +124,14 @@ def parse_args(args: Optional[list[str]] = None) -> argparse.Namespace:
 def main(cli_args: Optional[list[str]] = None) -> int:
     args = parse_args(cli_args)
 
-    # 1. Read notice exclusively from file
+    # 1. Read notice exclusively from file (raw bytes, PDF allowed)
     notice_path = Path(args.notice_file)
     if not notice_path.is_file():
         sys.stderr.write(f"Error: notice file '{args.notice_file}' does not exist or is not a file.\n")
         return 1
 
     try:
-        content = notice_path.read_text(encoding="utf-8")
+        raw_bytes = notice_path.read_bytes()
     except Exception as e:
         sys.stderr.write(f"Error reading notice file: {e}\n")
         return 1
@@ -162,12 +169,10 @@ def main(cli_args: Optional[list[str]] = None) -> int:
                 "ST": 40.0,
                 "EWS": 40.0,
             },
+            "min_marks_percent_pwd": 40.0,
+            "branch_mapping": "any",
             "domicile_required": True,
         }
-
-    if not _is_valid_pathway_requirements(requirements):
-        sys.stderr.write("Validation error: requirements payload is invalid.\n")
-        return 4
 
     if args.branch_mapping_file:
         try:
@@ -176,25 +181,114 @@ def main(cli_args: Optional[list[str]] = None) -> int:
         except Exception as e:
             sys.stderr.write(f"Error reading branch mapping file: {e}\n")
             return 4
+        requirements["branch_mapping"] = branch_mapping
     else:
-        # Default ACPC D2D lateral entry branch mapping
-        branch_mapping = {
-            "mechanical_engineering": ["mechanical_engineering", "automobile_engineering"],
-            "computer_engineering": ["computer_engineering", "information_technology"],
-            "electrical_engineering": ["electrical_engineering"],
-            "civil_engineering": ["civil_engineering"],
-        }
+        branch_mapping = requirements.get("branch_mapping", "any")
 
-    fingerprint = fingerprint_content(content)
+    if not _is_valid_pathway_requirements(requirements):
+        sys.stderr.write("Validation error: requirements payload is invalid.\n")
+        return 4
+
+    fingerprint = fingerprint_content(raw_bytes)
     fingerprint_prefix = fingerprint[:12]
 
-    # 5. Database operations (dry-run vs write)
+    # 5. Database operations (dry-run vs write, supersede handling)
     db_url = os.environ.get("DATABASE_URL", "sqlite:///:memory:")
     engine = create_engine(db_url)
+    models.Base.metadata.create_all(engine)
     SessionLocal = sessionmaker(bind=engine)
     db = SessionLocal()
 
     try:
+        existing_pathway = (
+            db.query(models.EducationPathway)
+            .filter(
+                models.EducationPathway.from_level == args.from_level,
+                models.EducationPathway.to_level == args.to_level,
+                models.EducationPathway.authority == args.authority,
+                models.EducationPathway.state == args.state,
+                models.EducationPathway.effective_academic_year == args.academic_year,
+            )
+            .first()
+        )
+
+        if existing_pathway is not None:
+            if not args.supersede:
+                sys.stderr.write(
+                    f"Error: pathway already exists for cycle '{args.academic_year}' "
+                    f"(id: {existing_pathway.id}). Pass --supersede to supersede the existing verified fact.\n"
+                )
+                return 6
+
+            existing_fact_id = existing_pathway.current_fact_id
+            existing_fact = (
+                db.query(models.VerifiedFact)
+                .filter(models.VerifiedFact.id == existing_fact_id)
+                .first()
+                if existing_fact_id
+                else None
+            )
+            existing_source = (
+                db.query(models.EvidenceSource)
+                .filter(models.EvidenceSource.id == existing_fact.evidence_source_id)
+                .first()
+                if existing_fact
+                else None
+            )
+            existing_fp_prefix = (
+                existing_source.content_fingerprint[:12] if existing_source else None
+            )
+
+            if not args.write:
+                # DRY-RUN: Print what would be superseded (IDs and fingerprint prefixes only)
+                summary = {
+                    "mode": "dry-run",
+                    "status": "supersede_validated_not_persisted",
+                    "fingerprint_prefix": fingerprint_prefix,
+                    "authority": args.authority,
+                    "state": args.state,
+                    "academic_year": args.academic_year,
+                    "from_level": args.from_level,
+                    "to_level": args.to_level,
+                    "pathway_id": existing_pathway.id,
+                    "supersedes_fact_id": existing_fact_id,
+                    "supersedes_fingerprint_prefix": existing_fp_prefix,
+                }
+                print(json.dumps(summary, indent=2))
+                return 0
+
+            # WRITE with supersede: record new fact for existing pathway
+            fact = record_verified_fact(
+                db,
+                subject_type="pathway",
+                subject_id=existing_pathway.id,
+                fact_key="admission.requirements",
+                value=requirements,
+                url=canonical_url,
+                content=raw_bytes,
+                authority_scope=["pathway.*"],
+                publisher=args.publisher,
+                academic_year=args.academic_year,
+            )
+
+            summary = {
+                "mode": "write",
+                "status": "superseded_persisted",
+                "fingerprint_prefix": fingerprint_prefix,
+                "authority": existing_pathway.authority,
+                "state": existing_pathway.state,
+                "academic_year": existing_pathway.effective_academic_year,
+                "from_level": existing_pathway.from_level,
+                "to_level": existing_pathway.to_level,
+                "pathway_id": existing_pathway.id,
+                "fact_id": fact.id,
+                "superseded_fact_id": existing_fact_id,
+                "superseded_fingerprint_prefix": existing_fp_prefix,
+            }
+            print(json.dumps(summary, indent=2))
+            return 0
+
+        # Pathway does not exist yet
         if not args.write:
             # DRY-RUN: Do not persist changes
             summary = {
@@ -223,8 +317,8 @@ def main(cli_args: Optional[list[str]] = None) -> int:
             requirements=requirements,
             effective_academic_year=args.academic_year,
             url=canonical_url,
-            content=content,
-            authority_scope=[f"pathway.*"],
+            content=raw_bytes,
+            authority_scope=["pathway.*"],
             publisher=args.publisher,
             override_unconfirmed=args.override_unconfirmed,
         )

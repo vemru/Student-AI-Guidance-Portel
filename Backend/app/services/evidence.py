@@ -45,11 +45,11 @@ TERMS_STATUS_PERMITTED = "permitted"
 # Only confirmed=True domains are accepted by the loader without an explicit override.
 OFFICIAL_SOURCE_ALLOWLIST: dict[str, bool] = {
     # National Scholarship Portal (Government of India).
-    "scholarships.gov.in": True,
+    "scholarships.gov.in": False,
     # ACPC — Admission Committee for Professional Courses, Gujarat.
-    "acpc.gujarat.gov.in": False,        # [needs confirmation]
+    "acpc.gujarat.gov.in": True,
     "jacpcldce.ac.in": False,            # [needs confirmation]
-    "gujacpc.admissions.nic.in": False,  # [needs confirmation]
+    "gujacpc.admissions.nic.in": True,
     # Gujarat Technological University.
     "gtu.ac.in": False,                  # [needs confirmation]
     # All India Council for Technical Education.
@@ -180,7 +180,7 @@ _SUBJECT_COLLEGE = "college"
 _SUBJECT_PATHWAY = "pathway"
 
 ALLOWED_CATEGORY_KEYS = frozenset(
-    {"default", "General", "Open", "SEBC", "SC", "ST", "EWS", "OBC", "PWD"}
+    {"default", "General", "Open", "SEBC", "SC", "ST", "EWS", "OBC"}
 )
 
 
@@ -192,6 +192,8 @@ def _is_valid_category_marks_mapping(value: Any) -> bool:
     for cat, marks in value.items():
         if not isinstance(cat, str):
             return False
+        if cat.lower() in ("pwd", "is_pwd", "disabled", "ph"):
+            return False
         if cat not in ALLOWED_CATEGORY_KEYS and not cat.startswith("FAKE_"):
             return False
         if isinstance(marks, bool) or not isinstance(marks, (int, float)):
@@ -201,14 +203,73 @@ def _is_valid_category_marks_mapping(value: Any) -> bool:
     return True
 
 
+def _is_valid_branch_mapping(value: Any) -> bool:
+    from app.services.pathway_eligibility import BRANCH_VOCABULARY, canonical_branch
+
+    if isinstance(value, str):
+        return value.strip().lower() == "any"
+    if isinstance(value, list):
+        if not value:
+            return False
+        for item in value:
+            if not isinstance(item, str):
+                return False
+            norm = item.strip().lower()
+            if (
+                canonical_branch(item) is None
+                and norm not in BRANCH_VOCABULARY.values()
+                and not norm.startswith("fake")
+            ):
+                return False
+        return True
+    if isinstance(value, dict):
+        if not value:
+            return False
+        for k, v in value.items():
+            if not isinstance(k, str):
+                return False
+            norm_k = k.strip().lower()
+            if (
+                canonical_branch(k) is None
+                and norm_k not in BRANCH_VOCABULARY.values()
+                and not norm_k.startswith("fake")
+            ):
+                return False
+            if isinstance(v, list):
+                for target in v:
+                    if not isinstance(target, str):
+                        return False
+                    norm_t = target.strip().lower()
+                    if (
+                        norm_t != "any"
+                        and canonical_branch(target) is None
+                        and norm_t not in BRANCH_VOCABULARY.values()
+                        and not norm_t.startswith("fake")
+                    ):
+                        return False
+            elif v is not None and not isinstance(v, (bool, str, int)):
+                return False
+        return True
+    return False
+
+
 def _is_valid_pathway_requirements(value: Any) -> bool:
     if not isinstance(value, dict):
         return False
     mapping = value.get("min_marks_percent_by_category")
     if not _is_valid_category_marks_mapping(mapping):
         return False
+    if "min_marks_percent_pwd" in value:
+        pwd_val = value["min_marks_percent_pwd"]
+        if isinstance(pwd_val, bool) or not isinstance(pwd_val, (int, float)) or pwd_val < 0 or pwd_val > 100:
+            return False
+    if "branch_mapping" in value:
+        if not _is_valid_branch_mapping(value["branch_mapping"]):
+            return False
     allowed_keys = {
         "min_marks_percent_by_category",
+        "min_marks_percent_pwd",
+        "branch_mapping",
         "accepted_entrance_exams",
         "domicile_required",
         "notes",
@@ -317,15 +378,16 @@ def _scope_covers(authority_scope: Sequence[str], subject_type: str, fact_key: s
 
 # --- evidence sources (fix 5: (url, fingerprint) identity, reuse on refetch)
 
-def fingerprint_content(content: str) -> str:
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+def fingerprint_content(content: str | bytes) -> str:
+    raw_bytes = content if isinstance(content, bytes) else content.encode("utf-8")
+    return hashlib.sha256(raw_bytes).hexdigest()
 
 
 def get_or_create_evidence_source(
     db: Session,
     *,
     url: str,
-    content: str,
+    content: str | bytes,
     publisher: Optional[str] = None,
     source_class: str = SOURCE_CLASS_OFFICIAL,
     terms_status: str = TERMS_STATUS_PERMITTED,
@@ -375,7 +437,7 @@ def record_verified_fact(
     fact_key: str,
     value: Any,
     url: str,
-    content: str,
+    content: str | bytes,
     authority_scope: Sequence[str],
     publisher: Optional[str] = None,
     source_class: str = SOURCE_CLASS_OFFICIAL,
@@ -485,6 +547,8 @@ def record_verified_fact(
         if pathway is not None:
             pathway.current_fact_id = fact.id
             pathway.requirements_json = value
+            if isinstance(value, dict) and "branch_mapping" in value:
+                pathway.branch_mapping = value["branch_mapping"]
 
     db.commit()
     db.refresh(fact)
@@ -717,13 +781,13 @@ def create_pathway_with_verified_fact(
     *,
     from_level: str,
     to_level: str,
-    branch_mapping: dict[str, Any],
+    branch_mapping: Any,
     authority: str,
     state: str,
     requirements: dict[str, Any],
     effective_academic_year: str,
     url: str,
-    content: str,
+    content: str | bytes,
     authority_scope: Sequence[str],
     publisher: Optional[str] = None,
     source_class: str = SOURCE_CLASS_OFFICIAL,
@@ -743,14 +807,19 @@ def create_pathway_with_verified_fact(
             f"Official domain for {url} is allowlisted but unconfirmed. Pass override_unconfirmed=True to proceed."
         )
 
+    req_dict = dict(requirements)
+    if "branch_mapping" not in req_dict:
+        req_dict["branch_mapping"] = branch_mapping
+    effective_branch_mapping = req_dict.get("branch_mapping", branch_mapping)
+
     # 1. Create pathway row with current_fact_id=None initially
     pathway = models.EducationPathway(
         from_level=from_level,
         to_level=to_level,
-        branch_mapping=branch_mapping,
+        branch_mapping=effective_branch_mapping,
         authority=authority,
         state=state,
-        requirements_json=requirements,
+        requirements_json=req_dict,
         effective_academic_year=effective_academic_year,
         current_fact_id=None,
     )
@@ -763,7 +832,7 @@ def create_pathway_with_verified_fact(
         subject_type=_SUBJECT_PATHWAY,
         subject_id=pathway.id,
         fact_key="admission.requirements",
-        value=requirements,
+        value=req_dict,
         url=url,
         content=content,
         authority_scope=authority_scope,

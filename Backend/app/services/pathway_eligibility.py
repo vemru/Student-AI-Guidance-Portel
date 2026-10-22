@@ -280,7 +280,10 @@ def evaluate_pathway(
 
     # 3. Branch Mapping Check
     # Controlled vocabulary: unrecognized branch MUST return INSUFFICIENT_VERIFIED_DATA, never NOT_ELIGIBLE
+    # Reads branch eligibility ONLY from current verified fact, NEVER from pathway.branch_mapping.
+    fact_branch_mapping = requirements.get("branch_mapping")
     student_branch_raw = profile.current_branch
+
     if not student_branch_raw or not str(student_branch_raw).strip():
         criteria.append(
             CriterionAssessment(
@@ -308,19 +311,39 @@ def evaluate_pathway(
                     is_verified=True,
                 )
             )
+        elif fact_branch_mapping is None:
+            # Fact has no branch mapping information
+            criteria.append(
+                CriterionAssessment(
+                    name="Branch Eligibility",
+                    status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                    weight=30.0,
+                    reason="Official pathway verified fact does not specify branch eligibility rules",
+                    missing_inputs=["branch_mapping"],
+                    gate=True,
+                    is_verified=True,
+                )
+            )
+        elif isinstance(fact_branch_mapping, str) and fact_branch_mapping.strip().lower() == "any":
+            # Explicit 'any' value: candidates from any discipline are eligible
+            criteria.append(
+                CriterionAssessment(
+                    name="Branch Eligibility",
+                    status=EligibilityStatus.ELIGIBLE,
+                    weight=30.0,
+                    reason=f"Official rules allow candidates from any discipline (qualifying diploma in '{student_branch_raw}') for admission to {pathway.to_level}",
+                    gate=True,
+                    is_verified=True,
+                )
+            )
         else:
-            # Recognized branch: check against pathway branch_mapping
-            # branch_mapping can be:
-            # - dict mapping branch_name -> list of target branches
-            # - list of eligible source branches
-            # - dict where keys are eligible source branches
-            mapping = pathway.branch_mapping or {}
+            # Recognized branch: check against structured branch_mapping from verified fact
             is_branch_allowed = False
-            if isinstance(mapping, dict):
-                norm_mapping_keys = {canonical_branch(k) or _norm(k): v for k, v in mapping.items()}
+            if isinstance(fact_branch_mapping, dict):
+                norm_mapping_keys = {canonical_branch(k) or _norm(k): v for k, v in fact_branch_mapping.items()}
                 is_branch_allowed = (canon_b in norm_mapping_keys)
-            elif isinstance(mapping, list):
-                norm_list = {canonical_branch(b) or _norm(b) for b in mapping}
+            elif isinstance(fact_branch_mapping, list):
+                norm_list = {canonical_branch(b) or _norm(b) for b in fact_branch_mapping}
                 is_branch_allowed = (canon_b in norm_list)
 
             if is_branch_allowed:
@@ -346,7 +369,7 @@ def evaluate_pathway(
                     )
                 )
 
-    # 4. Minimum Marks Percent by Category Check
+    # 4. Minimum Marks Percent by Category and PWD Check
     marks_mapping = requirements.get("min_marks_percent_by_category", {})
     if not isinstance(marks_mapping, dict) or "default" not in marks_mapping:
         criteria.append(
@@ -360,68 +383,181 @@ def evaluate_pathway(
             )
         )
     else:
-        # Determine required min_marks based on student category
-        required_marks = marks_mapping.get("default")
-        student_cat_raw = profile.category
-        matched_cat_key = None
+        threshold_candidates = [
+            v for v in marks_mapping.values()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
+        pwd_threshold = requirements.get("min_marks_percent_pwd")
+        has_pwd_threshold = (
+            isinstance(pwd_threshold, (int, float)) and not isinstance(pwd_threshold, bool)
+        )
+        if has_pwd_threshold:
+            threshold_candidates.append(pwd_threshold)
 
-        if student_cat_raw:
-            # Check exact or case-insensitive match against mapping keys
-            for cat_key, cat_val in marks_mapping.items():
-                if cat_key == "default":
-                    continue
-                if cat_key.lower() == student_cat_raw.strip().lower():
-                    required_marks = cat_val
-                    matched_cat_key = cat_key
-                    break
-            if matched_cat_key is None:
-                # Try canonical alias (e.g. SEBC -> OBC)
-                canon_cat = _CATEGORY_ALIASES.get(student_cat_raw.strip().lower())
-                for cat_key, cat_val in marks_mapping.items():
-                    if cat_key == "default":
-                        continue
-                    if _CATEGORY_ALIASES.get(cat_key.lower()) == canon_cat:
-                        required_marks = cat_val
-                        matched_cat_key = cat_key
-                        break
+        highest_threshold = max(threshold_candidates)
+        lowest_threshold = min(threshold_candidates)
+        default_threshold = marks_mapping["default"]
 
-        if profile.marks_percent is None:
-            cat_desc = f" ({matched_cat_key or 'default'})" if matched_cat_key else ""
+        marks = profile.marks_percent
+        if marks is None:
             criteria.append(
                 CriterionAssessment(
                     name="Academic Marks",
                     status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
                     weight=25.0,
-                    reason=f"Requires minimum {required_marks}% marks{cat_desc} — your marks are not stated",
+                    reason=f"Requires minimum {default_threshold}% marks — your marks are not stated",
                     missing_inputs=["marks_percent"],
                     gate=True,
                     is_verified=True,
                 )
             )
-        elif profile.marks_percent >= required_marks:
-            cat_desc = f" for category {matched_cat_key}" if matched_cat_key else ""
+        elif marks >= highest_threshold:
+            # Marks meet the highest threshold: eligible unconditionally
             criteria.append(
                 CriterionAssessment(
                     name="Academic Marks",
                     status=EligibilityStatus.ELIGIBLE,
                     weight=25.0,
-                    reason=f"Marks ({profile.marks_percent}%) satisfy the official requirement of {required_marks}%{cat_desc}",
+                    reason=f"Marks ({marks}%) satisfy the highest official requirement of {highest_threshold}%",
                     gate=True,
                     is_verified=True,
                 )
             )
-        else:
-            cat_desc = f" for category {matched_cat_key}" if matched_cat_key else ""
+        elif marks < lowest_threshold:
+            # Marks are below every threshold: not_eligible unconditionally
             criteria.append(
                 CriterionAssessment(
                     name="Academic Marks",
                     status=EligibilityStatus.NOT_ELIGIBLE,
                     weight=25.0,
-                    reason=f"Marks ({profile.marks_percent}%) are below the official requirement of {required_marks}%{cat_desc}",
+                    reason=f"Marks ({marks}%) are below every official threshold (minimum required is {lowest_threshold}%)",
                     gate=True,
                     is_verified=True,
                 )
             )
+        else:
+            # In-between case: lowest_threshold <= marks < highest_threshold
+            # Student threshold is the lowest of the thresholds their category and is_pwd status qualify for.
+            # Never silently fall back to default.
+            missing_inputs: list[str] = []
+            qualifying_thresholds: list[tuple[float, str]] = []
+
+            # 1. Match category
+            student_cat_raw = profile.category
+            cat_matched = False
+            matched_cat_name = None
+            cat_threshold = None
+
+            if not student_cat_raw or not str(student_cat_raw).strip():
+                missing_inputs.append("category")
+            else:
+                cat_norm = str(student_cat_raw).strip().lower()
+                for k, v in marks_mapping.items():
+                    if k == "default":
+                        continue
+                    if k.lower() == cat_norm:
+                        cat_matched = True
+                        matched_cat_name = k
+                        cat_threshold = v
+                        break
+                if not cat_matched:
+                    canon_c = _CATEGORY_ALIASES.get(cat_norm)
+                    if canon_c is not None:
+                        for k, v in marks_mapping.items():
+                            if k == "default":
+                                continue
+                            if _CATEGORY_ALIASES.get(k.lower()) == canon_c:
+                                cat_matched = True
+                                matched_cat_name = k
+                                cat_threshold = v
+                                break
+                        if not cat_matched and canon_c in ("general", "open", "ur"):
+                            cat_matched = True
+                            matched_cat_name = "General"
+                            cat_threshold = default_threshold
+                    if not cat_matched and cat_norm in ("sebc", "obc"):
+                        for k, v in marks_mapping.items():
+                            if k == "default":
+                                continue
+                            if k.lower() in ("sebc", "obc"):
+                                cat_matched = True
+                                matched_cat_name = k
+                                cat_threshold = v
+                                break
+                    elif cat_norm.startswith("fake_") or cat_norm.startswith("fake "):
+                        for k, v in marks_mapping.items():
+                            if k == "default":
+                                continue
+                            if k.lower() == cat_norm:
+                                cat_matched = True
+                                matched_cat_name = k
+                                cat_threshold = v
+                                break
+
+                if not cat_matched:
+                    missing_inputs.append("category")
+
+            if cat_threshold is not None:
+                qualifying_thresholds.append((cat_threshold, f"category {matched_cat_name}"))
+
+            # 2. Check PWD status
+            if has_pwd_threshold:
+                if profile.is_pwd is True:
+                    qualifying_thresholds.append((pwd_threshold, "PWD reservation"))
+                elif profile.is_pwd is None:
+                    # If PWD is not stated and marks could qualify under PWD threshold
+                    if marks >= pwd_threshold:
+                        missing_inputs.append("is_pwd")
+
+            # 3. Decision for in-between marks
+            if qualifying_thresholds:
+                best_threshold, best_reason = min(qualifying_thresholds, key=lambda x: x[0])
+                if marks >= best_threshold:
+                    criteria.append(
+                        CriterionAssessment(
+                            name="Academic Marks",
+                            status=EligibilityStatus.ELIGIBLE,
+                            weight=25.0,
+                            reason=f"Marks ({marks}%) satisfy the relaxed requirement of {best_threshold}% for {best_reason}",
+                            gate=True,
+                            is_verified=True,
+                        )
+                    )
+                elif missing_inputs:
+                    criteria.append(
+                        CriterionAssessment(
+                            name="Academic Marks",
+                            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                            weight=25.0,
+                            reason=f"Marks ({marks}%) require verification of {', '.join(missing_inputs)} to evaluate relaxation eligibility",
+                            missing_inputs=missing_inputs,
+                            gate=True,
+                            is_verified=True,
+                        )
+                    )
+                else:
+                    criteria.append(
+                        CriterionAssessment(
+                            name="Academic Marks",
+                            status=EligibilityStatus.NOT_ELIGIBLE,
+                            weight=25.0,
+                            reason=f"Marks ({marks}%) are below required {best_threshold}% for {best_reason}",
+                            gate=True,
+                            is_verified=True,
+                        )
+                    )
+            else:
+                criteria.append(
+                    CriterionAssessment(
+                        name="Academic Marks",
+                        status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                        weight=25.0,
+                        reason=f"Marks ({marks}%) require verification of {', '.join(missing_inputs or ['category'])} to evaluate relaxation eligibility",
+                        missing_inputs=missing_inputs or ["category"],
+                        gate=True,
+                        is_verified=True,
+                    )
+                )
 
     # 5. Domicile / State Check
     if pathway.state and pathway.state.strip().lower() != "all":
