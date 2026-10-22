@@ -22,12 +22,14 @@ import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Sequence
-from urllib.parse import urlsplit
+import posixpath
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.db import models
+from app.services.eligibility import CONTROLLED_CATEGORY_VOCABULARY
 
 LOCAL_DIRECTORY_KIND = "local_directory_record"
 LOCAL_DIRECTORY_AUTHORITY = "portal_directory"
@@ -42,6 +44,9 @@ SOURCE_CLASS_OFFICIAL = "official"
 TERMS_STATUS_PERMITTED = "permitted"
 
 # Hosts accepted as official sources and their confirmation status.
+ACPC_S3WAAS_TENANT_PREFIX = "/s35938b4d054136e5d59ada6ec9c295d7a/"
+S3WAAS_CDN_HOST = "cdnbbsr.s3waas.gov.in"
+
 # Only confirmed=True domains are accepted by the loader without an explicit override.
 OFFICIAL_SOURCE_ALLOWLIST: dict[str, bool] = {
     # National Scholarship Portal (Government of India).
@@ -50,6 +55,8 @@ OFFICIAL_SOURCE_ALLOWLIST: dict[str, bool] = {
     "acpc.gujarat.gov.in": True,
     "jacpcldce.ac.in": False,            # [needs confirmation]
     "gujacpc.admissions.nic.in": True,
+    # NIC S3WaaS CDN (restricted strictly to ACPC Gujarat tenant prefix)
+    "cdnbbsr.s3waas.gov.in": True,
     # Gujarat Technological University.
     "gtu.ac.in": False,                  # [needs confirmation]
     # All India Council for Technical Education.
@@ -64,17 +71,20 @@ OFFICIAL_SOURCE_DOMAINS = frozenset(OFFICIAL_SOURCE_ALLOWLIST.keys())
 def is_official_domain_confirmed(url_or_domain: str) -> bool:
     """Check whether a domain is allowlisted AND marked confirmed=True."""
     if "://" in url_or_domain:
-        host = (urlsplit(url_or_domain).hostname or "").lower().rstrip(".")
+        try:
+            validate_official_url(url_or_domain)
+        except ValueError:
+            return False
+        parts = urlsplit(url_or_domain)
+        host = (parts.hostname or "").lower().rstrip(".")
     else:
         host = url_or_domain.lower().rstrip(".")
+        if host == S3WAAS_CDN_HOST or host.endswith("." + S3WAAS_CDN_HOST):
+            return False
     for domain, confirmed in OFFICIAL_SOURCE_ALLOWLIST.items():
         if host == domain or host.endswith("." + domain):
             return confirmed
     return False
-
-# Shown wherever a scheme's criteria come from the unverified portal
-# directory. Shared by the counsellor, the legacy recommendations API and the
-# LLM prompt so the wording can never drift between them.
 UNVERIFIED_DIRECTORY_CAVEAT = (
     "Criteria for this scheme come from the unverified portal directory and "
     "were not checked against the official source in this request."
@@ -155,10 +165,14 @@ def local_directory_record(source_name: str, url: Optional[str] = None) -> Evide
 def validate_official_url(url: str) -> str:
     """Validate a source URL against the official allowlist.
 
-    Requires ``https``, rejects embedded credentials (userinfo), and matches
+    Requires https, rejects embedded credentials (userinfo), and matches
     the hostname exactly or as a subdomain of an allowlisted domain. No
-    substring matching: ``gtu.ac.in.evil.com`` and ``evilgtu.ac.in`` are not
-    ``ac.in`` sources. Returns the URL unchanged, or raises ``ValueError``.
+    substring matching: gtu.ac.in.evil.com and evilgtu.ac.in are not
+    ac.in sources.
+
+    For cdnbbsr.s3waas.gov.in, normalises the path first (rejecting traversal
+    '..', consecutive slashes '//', percent-encoded variants) and enforces the
+    full ACPC tenant prefix /s35938b4d054136e5d59ada6ec9c295d7a/.
     """
     parts = urlsplit(url)
     if parts.scheme != "https":
@@ -170,19 +184,44 @@ def validate_official_url(url: str) -> str:
         raise ValueError("Official source URL has no host")
     if not any(host == domain or host.endswith("." + domain) for domain in OFFICIAL_SOURCE_DOMAINS):
         raise ValueError(f"Host '{host}' is not an allowlisted official source")
+
+    if host == S3WAAS_CDN_HOST or host.endswith("." + S3WAAS_CDN_HOST):
+        raw_path = parts.path or ""
+        if not raw_path.startswith("/"):
+            raw_path = "/" + raw_path
+        if ".." in raw_path:
+            raise ValueError("Path must not contain traversal '..'")
+        if "//" in raw_path:
+            raise ValueError("Path must not contain consecutive slashes '//'")
+
+        lower_raw = raw_path.lower()
+        if "%2e" in lower_raw:
+            raise ValueError("Percent-encoded path traversal '%2e' is rejected")
+        if "%2f%2f" in lower_raw:
+            raise ValueError("Percent-encoded consecutive slashes '%2f%2f' are rejected")
+
+        unquoted = unquote(raw_path)
+        if ".." in unquoted:
+            raise ValueError("Decoded path traversal '..' is rejected")
+        if "//" in unquoted:
+            raise ValueError("Decoded consecutive slashes '//' are rejected")
+
+        norm_path = posixpath.normpath(unquoted)
+        if not norm_path.startswith("/"):
+            norm_path = "/" + norm_path
+
+        if ".." in norm_path:
+            raise ValueError("Normalised path must not contain '..'")
+
+        if not (raw_path.startswith(ACPC_S3WAAS_TENANT_PREFIX) and norm_path.startswith(ACPC_S3WAAS_TENANT_PREFIX)):
+            raise ValueError(
+                f"Host '{host}' is only permitted under tenant prefix '{ACPC_S3WAAS_TENANT_PREFIX}'"
+            )
+
     return url
-
-
-# --- fact-key registry (closed set with per-key type validation) ------------
-
 _SUBJECT_SCHOLARSHIP = "scholarship"
 _SUBJECT_COLLEGE = "college"
 _SUBJECT_PATHWAY = "pathway"
-
-ALLOWED_CATEGORY_KEYS = frozenset(
-    {"default", "General", "Open", "SEBC", "SC", "ST", "EWS", "OBC"}
-)
-
 
 def _is_valid_category_marks_mapping(value: Any) -> bool:
     if not isinstance(value, dict) or not value:
@@ -194,15 +233,14 @@ def _is_valid_category_marks_mapping(value: Any) -> bool:
             return False
         if cat.lower() in ("pwd", "is_pwd", "disabled", "ph"):
             return False
-        if cat not in ALLOWED_CATEGORY_KEYS and not cat.startswith("FAKE_"):
+        cat_norm = cat.strip().lower()
+        if cat != "default" and cat_norm not in CONTROLLED_CATEGORY_VOCABULARY:
             return False
         if isinstance(marks, bool) or not isinstance(marks, (int, float)):
             return False
         if marks < 0 or marks > 100:
             return False
     return True
-
-
 def _is_valid_branch_mapping(value: Any) -> bool:
     from app.services.pathway_eligibility import BRANCH_VOCABULARY, canonical_branch
 
@@ -218,7 +256,6 @@ def _is_valid_branch_mapping(value: Any) -> bool:
             if (
                 canonical_branch(item) is None
                 and norm not in BRANCH_VOCABULARY.values()
-                and not norm.startswith("fake")
             ):
                 return False
         return True
@@ -232,7 +269,6 @@ def _is_valid_branch_mapping(value: Any) -> bool:
             if (
                 canonical_branch(k) is None
                 and norm_k not in BRANCH_VOCABULARY.values()
-                and not norm_k.startswith("fake")
             ):
                 return False
             if isinstance(v, list):
@@ -244,15 +280,12 @@ def _is_valid_branch_mapping(value: Any) -> bool:
                         norm_t != "any"
                         and canonical_branch(target) is None
                         and norm_t not in BRANCH_VOCABULARY.values()
-                        and not norm_t.startswith("fake")
                     ):
                         return False
             elif v is not None and not isinstance(v, (bool, str, int)):
                 return False
         return True
     return False
-
-
 def _is_valid_pathway_requirements(value: Any) -> bool:
     if not isinstance(value, dict):
         return False
@@ -275,12 +308,9 @@ def _is_valid_pathway_requirements(value: Any) -> bool:
         "notes",
     }
     for k in value:
-        if k not in allowed_keys and not k.startswith("FAKE_"):
+        if k not in allowed_keys:
             return False
     return True
-
-# All seven eligibility-driving criteria required for a scholarship to be
-# marked scheme-level `is_verified = True`.
 SCHOLARSHIP_ELIGIBILITY_KEYS = frozenset(
     {
         "state",
@@ -366,18 +396,14 @@ FACT_KEYS: dict[str, FactKeySpec] = {
 
 
 def _scope_covers(authority_scope: Sequence[str], subject_type: str, fact_key: str) -> bool:
-    """A scope entry is ``"<subject>.<key>"``, ``"<subject>.*"`` or ``"*"``."""
+    """Each fact key requires an explicit scope entry '<subject_type>.<fact_key>'. No wildcards."""
     qualified = f"{subject_type}.{fact_key}"
     for entry in authority_scope:
-        if entry == "*" or entry == qualified:
-            return True
-        if entry.endswith(".*") and qualified.startswith(entry[:-1]):
+        if "*" in entry:
+            return False
+        if entry == qualified:
             return True
     return False
-
-
-# --- evidence sources (fix 5: (url, fingerprint) identity, reuse on refetch)
-
 def fingerprint_content(content: str | bytes) -> str:
     raw_bytes = content if isinstance(content, bytes) else content.encode("utf-8")
     return hashlib.sha256(raw_bytes).hexdigest()
@@ -489,6 +515,11 @@ def record_verified_fact(
     }[subject_type]
     if db.query(subject_model).filter(subject_model.id == subject_id).first() is None:
         raise ValueError(f"No {subject_type} row with id {subject_id}")
+
+    if any("*" in entry for entry in authority_scope):
+        raise ValueError(
+            "Wildcards are not permitted in authority_scope; each fact key requires an explicit scope"
+        )
 
     if not _scope_covers(authority_scope, subject_type, fact_key):
         raise ValueError(

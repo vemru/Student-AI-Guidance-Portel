@@ -227,7 +227,13 @@ _CATEGORY_ALIASES: dict[str, str] = {
     "economically weaker section": "ews",
     "minority": "minority",
     "minorities": "minority",
+    "sebc": "sebc",
+    "socially and educationally backward classes": "sebc",
 }
+
+CONTROLLED_CATEGORY_VOCABULARY: frozenset[str] = frozenset(
+    _CATEGORY_ALIASES.keys()
+) | frozenset(_CATEGORY_ALIASES.values())
 
 _GENDER_ALIASES: dict[str, str] = {
     "female": "female",

@@ -266,7 +266,7 @@ def main(cli_args: Optional[list[str]] = None) -> int:
                 value=requirements,
                 url=canonical_url,
                 content=raw_bytes,
-                authority_scope=["pathway.*"],
+                authority_scope=["pathway.admission.requirements"],
                 publisher=args.publisher,
                 academic_year=args.academic_year,
             )
@@ -318,7 +318,7 @@ def main(cli_args: Optional[list[str]] = None) -> int:
             effective_academic_year=args.academic_year,
             url=canonical_url,
             content=raw_bytes,
-            authority_scope=["pathway.*"],
+            authority_scope=["pathway.admission.requirements"],
             publisher=args.publisher,
             override_unconfirmed=args.override_unconfirmed,
         )

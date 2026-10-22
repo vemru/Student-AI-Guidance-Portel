@@ -74,15 +74,12 @@ def canonical_branch(raw_branch: Optional[str]) -> Optional[str]:
     """Resolve a raw branch string against the controlled branch vocabulary.
 
     Returns the canonical token if known, or None if unrecognized / unstated.
-    Test fixtures starting with 'fake' or 'FAKE_' are canonically supported.
     """
     norm = _norm(raw_branch)
     if norm is None:
         return None
     if norm in BRANCH_VOCABULARY:
         return BRANCH_VOCABULARY[norm]
-    if norm.startswith("fake_") or norm.startswith("fake "):
-        return norm.replace(" ", "_")
     return None
 
 
@@ -475,26 +472,14 @@ def evaluate_pathway(
                             cat_matched = True
                             matched_cat_name = "General"
                             cat_threshold = default_threshold
-                    if not cat_matched and cat_norm in ("sebc", "obc"):
-                        for k, v in marks_mapping.items():
-                            if k == "default":
-                                continue
-                            if k.lower() in ("sebc", "obc"):
-                                cat_matched = True
-                                matched_cat_name = k
-                                cat_threshold = v
-                                break
-                    elif cat_norm.startswith("fake_") or cat_norm.startswith("fake "):
-                        for k, v in marks_mapping.items():
-                            if k == "default":
-                                continue
-                            if k.lower() == cat_norm:
-                                cat_matched = True
-                                matched_cat_name = k
-                                cat_threshold = v
-                                break
+                        elif not cat_matched:
+                            # Recognised category that is neither General/Open nor in the mapping
+                            # Entry is not established in the verified fact -> insufficient_verified_data
+                            missing_inputs.append("category")
+                    else:
+                        missing_inputs.append("category")
 
-                if not cat_matched:
+                if not cat_matched and "category" not in missing_inputs:
                     missing_inputs.append("category")
 
             if cat_threshold is not None:
@@ -505,9 +490,14 @@ def evaluate_pathway(
                 if profile.is_pwd is True:
                     qualifying_thresholds.append((pwd_threshold, "PWD reservation"))
                 elif profile.is_pwd is None:
-                    # If PWD is not stated and marks could qualify under PWD threshold
                     if marks >= pwd_threshold:
                         missing_inputs.append("is_pwd")
+            else:
+                # Absent min_marks_percent_pwd means undecided, not 'no relaxation'
+                if profile.is_pwd is True:
+                    missing_inputs.append("min_marks_percent_pwd")
+                elif profile.is_pwd is None:
+                    missing_inputs.append("is_pwd")
 
             # 3. Decision for in-between marks
             if qualifying_thresholds:

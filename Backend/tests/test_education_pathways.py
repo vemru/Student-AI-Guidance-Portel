@@ -1,7 +1,7 @@
 """Hermetic tests for education pathways, verified facts linking, and deterministic evaluation.
 
-All fixtures strictly use obviously fake values (FAKE_ prefixes, marks like 11.1,
-branch "Fake Branch A") so nobody mistakes them for real rules.
+All fixtures strictly use obviously fake values (marks like 11.1, synthetic authority)
+so nobody mistakes them for real rules, while adhering to controlled vocabularies.
 """
 
 import json
@@ -14,9 +14,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import models
-from app.services.eligibility import EligibilityStatus
+from app.services.eligibility import CONTROLLED_CATEGORY_VOCABULARY, EligibilityStatus
 from app.services.evidence import (
+    ACPC_S3WAAS_TENANT_PREFIX,
     OFFICIAL_SOURCE_ALLOWLIST,
+    S3WAAS_CDN_HOST,
     create_pathway_with_verified_fact,
     fingerprint_content,
     is_official_domain_confirmed,
@@ -45,8 +47,6 @@ FAKE_NOTICE_CONTENT = b"FAKE_NOTICE_CONTENT_D2D_CYCLE_2026_ADMISSIONS_V1"
 FAKE_AUTHORITY = "FAKE_AUTHORITY_ACPC"
 FAKE_STATE = "Gujarat"
 FAKE_YEAR = "2024-2025"
-FAKE_BRANCH_A = "Fake Branch A"
-FAKE_BRANCH_B = "Fake Branch B"
 FAKE_UNRECOGNIZED_BRANCH = "Unknown Cosmic Branch 99"
 
 
@@ -72,11 +72,10 @@ def fake_pathway_and_fact(db_session):
             "SC": 9.5,
             "ST": 9.0,
             "EWS": 10.0,
-            "FAKE_RESERVED": 8.0,
         },
         "min_marks_percent_pwd": 8.0,
         "branch_mapping": {
-            "fake_branch_a": ["mechanical_engineering"],
+            "mechanical_engineering": ["mechanical_engineering"],
             "computer_engineering": ["computer_engineering", "information_technology"],
         },
         "domicile_required": True,
@@ -94,14 +93,14 @@ def fake_pathway_and_fact(db_session):
         effective_academic_year=FAKE_YEAR,
         url=FAKE_OFFICIAL_URL,
         content=FAKE_NOTICE_CONTENT,
-        authority_scope=["pathway.*"],
+        authority_scope=["pathway.admission.requirements"],
         publisher="Admission Committee for Professional Courses, Gujarat",
         override_unconfirmed=True,
     )
     return pathway, fact
 
 
-# --- 1. Allowlist Confirmation Status Tests (A4) ----------------------------
+# --- 1. Allowlist Confirmation Status & Security Tests (A4) -----------------
 
 def test_allowlist_domain_confirmed_statuses():
     """Verify official allowlist confirmation flags per specification (A4)."""
@@ -112,6 +111,60 @@ def test_allowlist_domain_confirmed_statuses():
     assert is_official_domain_confirmed("aicte-india.org") is False
     assert is_official_domain_confirmed("digitalgujarat.gov.in") is False
     assert is_official_domain_confirmed("jacpcldce.ac.in") is False
+
+
+def test_s3waas_allowlist_full_path_prefix_and_security_checks():
+    """cdnbbsr.s3waas.gov.in requires host + full ACPC tenant prefix, rejecting traversals and lookalikes."""
+    valid_s3_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}uploads/notice.pdf"
+    assert validate_official_url(valid_s3_url) == valid_s3_url
+    assert is_official_domain_confirmed(valid_s3_url) is True
+
+    # Bare domain without tenant prefix is not confirmed
+    assert is_official_domain_confirmed("cdnbbsr.s3waas.gov.in") is False
+    with pytest.raises(ValueError, match="tenant prefix"):
+        validate_official_url("https://cdnbbsr.s3waas.gov.in/")
+
+    # Lookalike prefix is rejected
+    lookalike_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX[:-1]}_lookalike/notice.pdf"
+    with pytest.raises(ValueError, match="tenant prefix"):
+        validate_official_url(lookalike_url)
+    assert is_official_domain_confirmed(lookalike_url) is False
+
+    # Other tenant prefix is rejected
+    other_tenant = "https://cdnbbsr.s3waas.gov.in/s3differenttenant12345/notice.pdf"
+    with pytest.raises(ValueError, match="tenant prefix"):
+        validate_official_url(other_tenant)
+    assert is_official_domain_confirmed(other_tenant) is False
+
+    # Path traversal '..' rejected
+    traversal_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}../escape.pdf"
+    with pytest.raises(ValueError, match="traversal"):
+        validate_official_url(traversal_url)
+
+    # Percent-encoded path traversal '%2e%2e' rejected
+    encoded_traversal_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}%2e%2e/escape.pdf"
+    with pytest.raises(ValueError, match="Percent-encoded"):
+        validate_official_url(encoded_traversal_url)
+
+    # Consecutive slashes '//' rejected
+    double_slash_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}//escape.pdf"
+    with pytest.raises(ValueError, match="consecutive slashes"):
+        validate_official_url(double_slash_url)
+
+    # Percent-encoded consecutive slashes '%2f%2f' rejected
+    encoded_slash_url = f"https://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}%2f%2fescape.pdf"
+    with pytest.raises(ValueError, match="Percent-encoded"):
+        validate_official_url(encoded_slash_url)
+
+    # Userinfo rejected
+    userinfo_url = f"https://user:pass@cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}notice.pdf"
+    with pytest.raises(ValueError, match="credentials"):
+        validate_official_url(userinfo_url)
+
+    # Non-https rejected
+    http_url = f"http://cdnbbsr.s3waas.gov.in{ACPC_S3WAAS_TENANT_PREFIX}notice.pdf"
+    with pytest.raises(ValueError, match="https"):
+        validate_official_url(http_url)
 
 
 # --- 2. Atomic Link, Projection, and Read-from-Fact Tests (A1) --------------
@@ -152,7 +205,7 @@ def test_supersede_updates_current_fact_id_in_same_transaction(db_session, fake_
         value=new_requirements,
         url=FAKE_OFFICIAL_URL,
         content=b"FAKE_REVISED_NOTICE_2026_RAW_BYTES",
-        authority_scope=["pathway.*"],
+        authority_scope=["pathway.admission.requirements"],
         academic_year=FAKE_YEAR,
     )
 
@@ -174,20 +227,20 @@ def test_evaluate_pathway_reads_branch_eligibility_only_from_fact_never_table_co
     """evaluate_pathway reads branch eligibility strictly from fact, ignoring mutated table column."""
     pathway, fact = fake_pathway_and_fact
 
-    # The verified fact has branch_mapping admitting "fake_branch_a" and "computer_engineering"
+    # The verified fact has branch_mapping admitting "mechanical_engineering"
     # Mutate the table column to a restrictive unrelated mapping
     pathway.branch_mapping = {"civil_engineering": ["civil_engineering"]}
     db_session.commit()
 
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=20.0,
         category="General",
         domicile_state="Gujarat",
     )
     result = evaluate_pathway(profile, pathway, db=db_session)
-    # Decisions must follow fact (which permits Fake Branch A), NOT pathway.branch_mapping
+    # Decisions must follow fact (which permits Mechanical Engineering), NOT pathway.branch_mapping
     assert result.status is EligibilityStatus.ELIGIBLE
     branch_crit = next(c for c in result.criteria if c.name == "Branch Eligibility")
     assert branch_crit.status is EligibilityStatus.ELIGIBLE
@@ -209,7 +262,7 @@ def test_evaluate_pathway_supports_explicit_any_branch_mapping(db_session, fake_
         value=new_requirements,
         url=FAKE_OFFICIAL_URL,
         content=b"FAKE_NOTICE_ANY_BRANCH",
-        authority_scope=["pathway.*"],
+        authority_scope=["pathway.admission.requirements"],
         academic_year=FAKE_YEAR,
     )
     db_session.refresh(pathway)
@@ -242,12 +295,16 @@ def test_evaluate_pathway_supports_explicit_any_branch_mapping(db_session, fake_
     assert b_unrec.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
 
 
-def test_branch_mapping_validation():
+def test_branch_mapping_validation(monkeypatch):
     """Branch mapping validates 'any', valid dictionaries, lists, and rejects invalid branches."""
     assert _is_valid_branch_mapping("any") is True
     assert _is_valid_branch_mapping("ANY") is True
     assert _is_valid_branch_mapping({"mechanical_engineering": ["automobile_engineering"]}) is True
     assert _is_valid_branch_mapping(["mechanical_engineering", "civil_engineering"]) is True
+
+    # Unknown / fake branches are rejected unless injected via monkeypatch
+    assert _is_valid_branch_mapping({"fake_branch_x": ["mechanical_engineering"]}) is False
+    monkeypatch.setitem(BRANCH_VOCABULARY, "fake_branch_x", "fake_branch_x")
     assert _is_valid_branch_mapping({"fake_branch_x": ["mechanical_engineering"]}) is True
 
     # Invalid mappings
@@ -258,7 +315,7 @@ def test_branch_mapping_validation():
     assert _is_valid_branch_mapping(12345) is False
 
 
-# --- 3. Category and PWD Marks Logic Tests (A2) -----------------------------
+# --- 3. Category and PWD Marks Logic Tests (A2, A3) -------------------------
 
 def test_marks_logic_highest_threshold_passes_unconditionally(db_session, fake_pathway_and_fact):
     """Marks meeting highest threshold (default 11.1%) are eligible regardless of category or PWD."""
@@ -267,7 +324,7 @@ def test_marks_logic_highest_threshold_passes_unconditionally(db_session, fake_p
     # Unknown category, no PWD stated
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=12.0,  # >= 11.1
         category=None,
         is_pwd=None,
@@ -287,7 +344,7 @@ def test_marks_logic_below_lowest_fails_unconditionally(db_session, fake_pathway
     # Even with reserved category and PWD, marks below lowest threshold fail
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=7.5,  # < 8.0 lowest
         category="SEBC",
         is_pwd=True,
@@ -305,7 +362,7 @@ def test_marks_logic_in_between_qualifying_category(db_session, fake_pathway_and
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=10.5,
         category="SEBC",
         is_pwd=False,
@@ -323,7 +380,7 @@ def test_marks_logic_in_between_qualifying_pwd(db_session, fake_pathway_and_fact
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=8.5,  # 8.0 <= 8.5 < 11.1
         category="General",
         is_pwd=True,
@@ -342,7 +399,7 @@ def test_marks_logic_in_between_lowest_of_category_and_pwd(db_session, fake_path
     # Marks = 8.5 fails SEBC (10.0%) but passes PWD (8.0%)
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=8.5,
         category="SEBC",
         is_pwd=True,
@@ -362,7 +419,7 @@ def test_marks_logic_in_between_missing_category_gives_insufficient_data(
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=10.5,  # In-between 8.0 and 11.1
         category=None,
         is_pwd=False,
@@ -382,7 +439,7 @@ def test_marks_logic_in_between_unrecognised_category_gives_insufficient_data(
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=10.5,
         category="UnrecognisedCosmicCategory",
         is_pwd=False,
@@ -395,6 +452,71 @@ def test_marks_logic_in_between_unrecognised_category_gives_insufficient_data(
     assert "category" in marks_crit.missing_inputs
 
 
+def test_marks_logic_in_between_unlisted_recognised_category_gives_insufficient_data(
+    db_session, fake_pathway_and_fact
+):
+    """Recognised category not in mapping with in-between marks gives insufficient_verified_data with missing_inputs."""
+    pathway, _ = fake_pathway_and_fact
+    # Fact mapping has SEBC (10.0), SC (9.5), ST (9.0), EWS (10.0), default (11.1).
+    # "OBC" is a recognised category in vocabulary, but not mapped to SEBC (no silent alias) and not in mapping.
+    # Marks 10.5 are in-between lowest (8.0) and highest (11.1).
+    profile = StudentProfile(
+        education_level="Diploma",
+        current_branch="Mechanical Engineering",
+        marks_percent=10.5,
+        category="OBC",
+        is_pwd=False,
+        domicile_state="Gujarat",
+    )
+    result = evaluate_pathway(profile, pathway, db=db_session)
+    assert result.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    marks_crit = next(c for c in result.criteria if c.name == "Academic Marks")
+    assert marks_crit.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert "category" in marks_crit.missing_inputs
+
+
+def test_marks_logic_in_between_absent_pwd_threshold_undecided(
+    db_session, fake_pathway_and_fact
+):
+    """Fact without min_marks_percent_pwd means undecided, not 'no relaxation'."""
+    pathway, _ = fake_pathway_and_fact
+    # Update fact to have NO min_marks_percent_pwd
+    requirements = {
+        "min_marks_percent_by_category": {
+            "default": 11.1,
+            "SEBC": 10.0,
+        },
+        "branch_mapping": "any",
+    }
+    record_verified_fact(
+        db_session,
+        subject_type="pathway",
+        subject_id=pathway.id,
+        fact_key="admission.requirements",
+        value=requirements,
+        url=FAKE_OFFICIAL_URL,
+        content=b"NOTICE_NO_PWD_KEY",
+        authority_scope=["pathway.admission.requirements"],
+        academic_year=FAKE_YEAR,
+    )
+    db_session.refresh(pathway)
+
+    # Student is General, is_pwd=True, marks 10.5 (below 11.1 default, but >= lowest 10.0)
+    profile = StudentProfile(
+        education_level="Diploma",
+        current_branch="Mechanical Engineering",
+        marks_percent=10.5,
+        category="General",
+        is_pwd=True,
+        domicile_state="Gujarat",
+    )
+    result = evaluate_pathway(profile, pathway, db=db_session)
+    assert result.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    marks_crit = next(c for c in result.criteria if c.name == "Academic Marks")
+    assert marks_crit.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
+    assert "min_marks_percent_pwd" in marks_crit.missing_inputs
+
+
 def test_marks_logic_in_between_missing_pwd_gives_insufficient_data(
     db_session, fake_pathway_and_fact
 ):
@@ -402,7 +524,7 @@ def test_marks_logic_in_between_missing_pwd_gives_insufficient_data(
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=9.0,  # 8.0 <= 9.0 < 11.1
         category="General",  # General threshold is 11.1
         is_pwd=None,         # If True, student would qualify under 8.0% PWD!
@@ -422,7 +544,7 @@ def test_marks_logic_in_between_known_non_qualifying_fails(
     pathway, _ = fake_pathway_and_fact
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=10.5,  # < 11.1
         category="General",
         is_pwd=False,
@@ -442,6 +564,15 @@ def test_category_marks_mapping_rejects_pwd_keys():
 
     map_with_is_pwd = {"default": 11.1, "is_pwd": 8.0}
     assert _is_valid_category_marks_mapping(map_with_is_pwd) is False
+
+
+def test_category_marks_mapping_validation_monkeypatch(monkeypatch):
+    """Fake category keys rejected unless injected by monkeypatch."""
+    from app.services import evidence
+    fake_vocab = frozenset(set(CONTROLLED_CATEGORY_VOCABULARY) | {"fake_reserved"})
+    monkeypatch.setattr(evidence, "CONTROLLED_CATEGORY_VOCABULARY", fake_vocab)
+    assert _is_valid_category_marks_mapping({"default": 11.1, "fake_reserved": 8.0}) is True
+    assert _is_valid_category_marks_mapping({"default": 11.1, "not_in_vocab": 8.0}) is False
 
 
 def test_pathway_requirements_accepts_dedicated_pwd_threshold():
@@ -625,7 +756,7 @@ def test_engine_missing_fact_gives_insufficient_verified_data(db_session, fake_p
 
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=20.0,
         category="General",
         domicile_state="Gujarat",
@@ -643,7 +774,7 @@ def test_engine_superseded_fact_gives_insufficient_verified_data(db_session, fak
 
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=20.0,
         category="General",
         domicile_state="Gujarat",
@@ -661,7 +792,7 @@ def test_engine_expired_fact_gives_insufficient_verified_data(db_session, fake_p
 
     profile = StudentProfile(
         education_level="Diploma",
-        current_branch="Fake Branch A",
+        current_branch="Mechanical Engineering",
         marks_percent=20.0,
         category="General",
         domicile_state="Gujarat",

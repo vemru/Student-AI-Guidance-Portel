@@ -43,14 +43,16 @@ def _scholarship(**overrides):
 
 
 def _record(db, **overrides):
+    fact_key = overrides.get("fact_key", "max_family_income")
+    subject_type = overrides.get("subject_type", "scholarship")
     values = {
-        "subject_type": "scholarship",
+        "subject_type": subject_type,
         "subject_id": None,  # set by caller after commit
-        "fact_key": "max_family_income",
+        "fact_key": fact_key,
         "value": 300000,
         "url": OFFICIAL_URL,
         "content": "Post-matric support: family income ceiling ₹3,00,000.",
-        "authority_scope": ["scholarship.*"],
+        "authority_scope": [f"{subject_type}.{fact_key}"],
         "publisher": "National Scholarship Portal",
     }
     values.update(overrides)
@@ -70,7 +72,13 @@ def _record_all_eligibility_facts(db, scholarship_id, **overrides):
     defaults.update(overrides)
     facts = {}
     for key, val in defaults.items():
-        facts[key] = _record(db, subject_id=scholarship_id, fact_key=key, value=val)
+        facts[key] = _record(
+            db,
+            subject_id=scholarship_id,
+            fact_key=key,
+            value=val,
+            authority_scope=[f"scholarship.{key}"],
+        )
     return facts
 
 
@@ -209,6 +217,25 @@ def test_record_rejects_fact_key_outside_authority_scope(db_session):
             db_session,
             subject_id=scholarship.id,
             authority_scope=["college.admission_url"],
+        )
+    assert db_session.query(models.VerifiedFact).count() == 0
+
+
+def test_record_rejects_wildcard_in_authority_scope(db_session):
+    db_session.add(_scholarship())
+    db_session.commit()
+    scholarship = db_session.query(models.Scholarship).one()
+    with pytest.raises(ValueError, match="Wildcards are not permitted in authority_scope"):
+        _record(
+            db_session,
+            subject_id=scholarship.id,
+            authority_scope=["scholarship.*"],
+        )
+    with pytest.raises(ValueError, match="Wildcards are not permitted in authority_scope"):
+        _record(
+            db_session,
+            subject_id=scholarship.id,
+            authority_scope=["*"],
         )
     assert db_session.query(models.VerifiedFact).count() == 0
 
