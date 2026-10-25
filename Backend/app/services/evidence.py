@@ -311,6 +311,104 @@ def _is_valid_pathway_requirements(value: Any) -> bool:
         if k not in allowed_keys:
             return False
     return True
+
+ALLOWED_ADMISSION_RULES_KEYS = frozenset({
+    "branch_mapping",
+    "requires_entrance_exam",
+    "accepted_entrance_exams",
+    "entry_semester",
+    "reserved_categories",
+    "domicile_required",
+    "unmodeled_conditions",
+    "notes",
+})
+
+ALLOWED_ADMISSION_MARKS_KEYS = frozenset({
+    "min_marks_percent_default",
+    "min_marks_percent_reserved",
+    "min_marks_percent_pwd",
+    "notes",
+})
+
+
+def _is_valid_admission_rules(value: Any) -> bool:
+    if not isinstance(value, dict) or not value:
+        return False
+    if not (set(value.keys()) <= ALLOWED_ADMISSION_RULES_KEYS):
+        return False
+    if "branch_mapping" not in value:
+        return False
+    if not _is_valid_branch_mapping(value["branch_mapping"]):
+        return False
+    if "requires_entrance_exam" in value and not isinstance(value["requires_entrance_exam"], bool):
+        return False
+    if "accepted_entrance_exams" in value:
+        exams = value["accepted_entrance_exams"]
+        if not isinstance(exams, list) or not exams:
+            return False
+        if not all(isinstance(e, str) and e.strip() for e in exams):
+            return False
+    if "entry_semester" in value:
+        sem = value["entry_semester"]
+        if isinstance(sem, bool) or not isinstance(sem, int) or sem < 1:
+            return False
+    if "reserved_categories" in value:
+        cats = value["reserved_categories"]
+        if not isinstance(cats, list) or not cats:
+            return False
+        seen = set()
+        for cat in cats:
+            if not isinstance(cat, str):
+                return False
+            norm = cat.strip().lower()
+            if not norm or norm in ("default", "general", "open", "ur"):
+                return False
+            if norm not in CONTROLLED_CATEGORY_VOCABULARY:
+                return False
+            if norm in seen:
+                return False
+            seen.add(norm)
+    if "domicile_required" in value and not isinstance(value["domicile_required"], bool):
+        return False
+    if "unmodeled_conditions" in value:
+        conds = value["unmodeled_conditions"]
+        if not isinstance(conds, list) or not all(isinstance(c, str) and c.strip() for c in conds):
+            return False
+    if "notes" in value and not isinstance(value["notes"], str):
+        return False
+    return True
+
+
+def _is_valid_admission_marks(value: Any) -> bool:
+    if not isinstance(value, dict) or not value:
+        return False
+    if not (set(value.keys()) <= ALLOWED_ADMISSION_MARKS_KEYS):
+        return False
+    if "min_marks_percent_default" not in value or "min_marks_percent_reserved" not in value:
+        return False
+
+    default_m = value["min_marks_percent_default"]
+    if isinstance(default_m, bool) or not isinstance(default_m, (int, float)) or default_m < 0 or default_m > 100:
+        return False
+
+    reserved_m = value["min_marks_percent_reserved"]
+    if isinstance(reserved_m, bool) or not isinstance(reserved_m, (int, float)) or reserved_m < 0 or reserved_m > 100:
+        return False
+
+    if reserved_m > default_m:
+        return False
+
+    if "min_marks_percent_pwd" in value:
+        pwd_m = value["min_marks_percent_pwd"]
+        if pwd_m is not None:
+            if isinstance(pwd_m, bool) or not isinstance(pwd_m, (int, float)) or pwd_m < 0 or pwd_m > 100:
+                return False
+
+    if "notes" in value and not isinstance(value["notes"], str):
+        return False
+
+    return True
+
 SCHOLARSHIP_ELIGIBILITY_KEYS = frozenset(
     {
         "state",
@@ -386,6 +484,12 @@ FACT_KEYS: dict[str, FactKeySpec] = {
     "website": FactKeySpec("website", (_SUBJECT_COLLEGE,), _is_str_or_none),
     "admission_url": FactKeySpec("admission_url", (_SUBJECT_COLLEGE,), _is_str_or_none),
     "eligibility_notes": FactKeySpec("eligibility_notes", (_SUBJECT_COLLEGE,), _is_str_or_none),
+    "admission.rules": FactKeySpec(
+        "admission.rules", (_SUBJECT_PATHWAY,), _is_valid_admission_rules
+    ),
+    "admission.marks": FactKeySpec(
+        "admission.marks", (_SUBJECT_PATHWAY,), _is_valid_admission_marks
+    ),
     "admission.requirements": FactKeySpec(
         "admission.requirements", (_SUBJECT_PATHWAY,), _is_valid_pathway_requirements
     ),
@@ -576,10 +680,24 @@ def record_verified_fact(
             .first()
         )
         if pathway is not None:
-            pathway.current_fact_id = fact.id
-            pathway.requirements_json = value
-            if isinstance(value, dict) and "branch_mapping" in value:
-                pathway.branch_mapping = value["branch_mapping"]
+            current_facts = (
+                db.query(models.VerifiedFact)
+                .filter(
+                    models.VerifiedFact.subject_type == _SUBJECT_PATHWAY,
+                    models.VerifiedFact.subject_id == pathway.id,
+                    models.VerifiedFact.verification_status == "current",
+                )
+                .order_by(models.VerifiedFact.id.asc())
+                .all()
+            )
+            merged: dict[str, Any] = {}
+            for f in current_facts:
+                val = _unwrap(f)
+                if isinstance(val, dict):
+                    merged.update(val)
+            pathway.requirements_json = merged
+            if "branch_mapping" in merged:
+                pathway.branch_mapping = merged["branch_mapping"]
 
     db.commit()
     db.refresh(fact)
@@ -807,6 +925,87 @@ def resolution_reference(resolved: ResolvedOpportunity) -> Optional[EvidenceRefe
     )
 
 
+@dataclass(frozen=True)
+class ResolvedPathwayFacts:
+    pathway: models.EducationPathway
+    facts: dict[str, Any]
+    sources: dict[str, models.EvidenceSource]
+    fact_rows: dict[str, models.VerifiedFact]
+    is_verified: bool
+    missing_fact_keys: list[str]
+    effective_academic_year: str
+
+    @property
+    def rules_fact(self) -> Optional[models.VerifiedFact]:
+        return self.fact_rows.get("admission.rules") or self.fact_rows.get("admission.requirements")
+
+    @property
+    def marks_fact(self) -> Optional[models.VerifiedFact]:
+        return self.fact_rows.get("admission.marks") or self.fact_rows.get("admission.requirements")
+
+
+def resolve_pathway_facts(
+    db: Session,
+    pathway: models.EducationPathway,
+    academic_year: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> ResolvedPathwayFacts:
+    now = now or datetime.now(timezone.utc)
+    target_cycle = academic_year or pathway.effective_academic_year or CYCLE_INDEPENDENT
+
+    candidates = (
+        db.query(models.VerifiedFact, models.EvidenceSource)
+        .join(
+            models.EvidenceSource,
+            models.VerifiedFact.evidence_source_id == models.EvidenceSource.id,
+        )
+        .filter(
+            models.VerifiedFact.subject_type == _SUBJECT_PATHWAY,
+            models.VerifiedFact.subject_id == pathway.id,
+            models.VerifiedFact.verification_status == "current",
+        )
+        .all()
+    )
+
+    chosen: dict[str, tuple[models.VerifiedFact, models.EvidenceSource]] = {}
+    for fact, source in candidates:
+        if _is_expired(fact.effective_to, now):
+            continue
+        fact_year = fact.effective_academic_year or CYCLE_INDEPENDENT
+        if fact_year != target_cycle and fact_year != CYCLE_INDEPENDENT:
+            continue
+
+        key = fact.fact_key
+        if key not in chosen:
+            chosen[key] = (fact, source)
+        else:
+            existing_fact, _ = chosen[key]
+            existing_year = existing_fact.effective_academic_year or CYCLE_INDEPENDENT
+            if fact_year == target_cycle and existing_year != target_cycle:
+                chosen[key] = (fact, source)
+
+    facts: dict[str, Any] = {}
+    sources: dict[str, models.EvidenceSource] = {}
+    fact_rows: dict[str, models.VerifiedFact] = {}
+    for key, (fact, source) in chosen.items():
+        facts[key] = _unwrap(fact)
+        sources[key] = source
+        fact_rows[key] = fact
+
+    required_keys = ["admission.rules", "admission.marks"]
+    missing = [k for k in required_keys if k not in facts]
+
+    return ResolvedPathwayFacts(
+        pathway=pathway,
+        facts=facts,
+        sources=sources,
+        fact_rows=fact_rows,
+        is_verified=len(missing) == 0,
+        missing_fact_keys=missing,
+        effective_academic_year=target_cycle,
+    )
+
+
 def create_pathway_with_verified_fact(
     db: Session,
     *,
@@ -819,7 +1018,8 @@ def create_pathway_with_verified_fact(
     effective_academic_year: str,
     url: str,
     content: str | bytes,
-    authority_scope: Sequence[str],
+    authority_scope: Optional[Sequence[str]] = None,
+    fact_key: str = "admission.rules",
     publisher: Optional[str] = None,
     source_class: str = SOURCE_CLASS_OFFICIAL,
     terms_status: str = TERMS_STATUS_PERMITTED,
@@ -827,6 +1027,7 @@ def create_pathway_with_verified_fact(
     effective_to: Optional[datetime] = None,
     confidence: Optional[float] = None,
     override_unconfirmed: bool = False,
+    pathway_academic_year: Optional[str] = None,
 ) -> tuple[models.EducationPathway, models.VerifiedFact]:
     """Atomically create an EducationPathway row and its initial current VerifiedFact.
 
@@ -838,12 +1039,19 @@ def create_pathway_with_verified_fact(
             f"Official domain for {url} is allowlisted but unconfirmed. Pass override_unconfirmed=True to proceed."
         )
 
-    req_dict = dict(requirements)
-    if "branch_mapping" not in req_dict:
-        req_dict["branch_mapping"] = branch_mapping
-    effective_branch_mapping = req_dict.get("branch_mapping", branch_mapping)
+    if authority_scope is None:
+        authority_scope = [f"pathway.{fact_key}"]
 
-    # 1. Create pathway row with current_fact_id=None initially
+    req_dict = dict(requirements)
+    if "branch_mapping" not in req_dict and fact_key in ("admission.rules", "admission.requirements"):
+        req_dict["branch_mapping"] = branch_mapping
+    effective_branch_mapping = req_dict.get("branch_mapping", branch_mapping if branch_mapping is not None else "any")
+
+    p_year = pathway_academic_year or (
+        effective_academic_year if effective_academic_year != CYCLE_INDEPENDENT else "2026-2027"
+    )
+
+    # 1. Create pathway row with current_fact_id=None
     pathway = models.EducationPathway(
         from_level=from_level,
         to_level=to_level,
@@ -851,18 +1059,18 @@ def create_pathway_with_verified_fact(
         authority=authority,
         state=state,
         requirements_json=req_dict,
-        effective_academic_year=effective_academic_year,
+        effective_academic_year=p_year,
         current_fact_id=None,
     )
     db.add(pathway)
     db.flush()  # assigns pathway.id
 
-    # 2. Record verified fact (which links pathway.current_fact_id and commits)
+    # 2. Record verified fact
     fact = record_verified_fact(
         db,
         subject_type=_SUBJECT_PATHWAY,
         subject_id=pathway.id,
-        fact_key="admission.requirements",
+        fact_key=fact_key,
         value=req_dict,
         url=url,
         content=content,

@@ -351,6 +351,10 @@ def _scholarship_actions(
                     f"This scholarship record does not state a {field_name}; "
                     "it needs verification before it can be offered."
                 )
+            elif missing.startswith("pathway."):
+                # Pathway-side gap: official rules/notice unstated, not a student profile field.
+                # Must never produce an "Add your X" action for the student.
+                pass
             else:
                 actions.append(f"Add your {missing.replace('_', ' ')} to get a definite answer.")
 

@@ -11,16 +11,18 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional, Sequence
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.db import models
 from app.services.eligibility import (
     EligibilityStatus,
     CriterionAssessment,
+    CONTROLLED_CATEGORY_VOCABULARY,
     _EDUCATION_LEVEL_ALIASES,
     _CATEGORY_ALIASES,
     _norm,
 )
+from app.services.evidence import resolve_pathway_facts, _is_expired
 from app.services.student_context import StudentProfile
 
 
@@ -87,12 +89,15 @@ def canonical_branch(raw_branch: Optional[str]) -> Optional[str]:
 class PathwayAssessment:
     """Overall assessment for one student profile against an education pathway."""
 
-    pathway_id: int
+    pathway_id: Optional[int]
     from_level: str
     to_level: str
     status: EligibilityStatus
     criteria: list[CriterionAssessment] = field(default_factory=list)
     summary: str = ""
+    unmodeled_conditions: list[str] = field(default_factory=list)
+    effective_academic_year: Optional[str] = None
+    evidence: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_eligible(self) -> bool:
@@ -122,104 +127,111 @@ def evaluate_pathway(
 ) -> PathwayAssessment:
     """Assess a student profile against an education pathway.
 
-    Requirements are read EXCLUSIVELY through current_fact_id.
-    - If current_fact_id is missing: returns INSUFFICIENT_VERIFIED_DATA.
-    - If current fact is superseded or expired: returns INSUFFICIENT_VERIFIED_DATA.
-    - If student branch is unrecognized in the controlled vocabulary:
-      returns INSUFFICIENT_VERIFIED_DATA, never NOT_ELIGIBLE.
-    - Marks are verified per student category using min_marks_percent_by_category.
+    Requirements are read from verified facts via resolve_pathway_facts:
+    - admission.rules: branch_mapping, entrance exams, reserved_categories.
+    - admission.marks: min_marks_percent_default, min_marks_percent_reserved, min_marks_percent_pwd.
+    - Missing marks fact leaves the marks criterion undecided and pathway never eligible.
+    - Overall status is capped at potentially_eligible while unmodeled_conditions is non-empty.
     """
     criteria: list[CriterionAssessment] = []
-
-    # 1. Fact gate: must have a current verified fact
-    fact = None
-    if pathway.current_fact is not None:
-        fact = pathway.current_fact
-    elif db is not None and pathway.current_fact_id is not None:
-        fact = (
-            db.query(models.VerifiedFact)
-            .filter(models.VerifiedFact.id == pathway.current_fact_id)
-            .first()
-        )
-
-    if fact is None or pathway.current_fact_id is None:
-        c = CriterionAssessment(
-            name="Verified Evidence",
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            weight=100.0,
-            reason="Pathway has no current verified fact linked to it.",
-            missing_inputs=["pathway.current_fact_id"],
-            gate=True,
-            is_verified=False,
-        )
-        return PathwayAssessment(
-            pathway_id=pathway.id,
-            from_level=pathway.from_level,
-            to_level=pathway.to_level,
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            criteria=[c],
-            summary="Cannot confirm pathway eligibility: missing verified evidence fact.",
-        )
-
-    # Check status of fact
     now = datetime.now(timezone.utc)
-    if fact.verification_status != "current":
-        c = CriterionAssessment(
-            name="Verified Evidence",
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            weight=100.0,
-            reason=f"Linked verified fact is {fact.verification_status}, not current.",
-            missing_inputs=["pathway.current_fact_status"],
-            gate=True,
-            is_verified=False,
-        )
-        return PathwayAssessment(
-            pathway_id=pathway.id,
-            from_level=pathway.from_level,
-            to_level=pathway.to_level,
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            criteria=[c],
-            summary="Cannot confirm pathway eligibility: linked fact is not current.",
-        )
+    sess = db or object_session(pathway)
 
-    if _is_expired(fact.effective_to, now):
-        c = CriterionAssessment(
-            name="Verified Evidence",
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            weight=100.0,
-            reason=f"Linked verified fact expired on {fact.effective_to.isoformat()}.",
-            missing_inputs=["pathway.fact_validity"],
-            gate=True,
-            is_verified=False,
-        )
-        return PathwayAssessment(
-            pathway_id=pathway.id,
-            from_level=pathway.from_level,
-            to_level=pathway.to_level,
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            criteria=[c],
-            summary="Cannot confirm pathway eligibility: linked fact has expired.",
-        )
+    # 1. Fact resolution
+    rules_fact: dict[str, Any] = {}
+    marks_fact: Optional[dict[str, Any]] = None
+    evidence_list: list[dict[str, Any]] = []
+    effective_academic_year = pathway.effective_academic_year
 
-    # Requirements are read exclusively from fact value
-    requirements = fact.value_json.get("value", {}) if isinstance(fact.value_json, dict) else {}
-    if not isinstance(requirements, dict):
-        c = CriterionAssessment(
-            name="Verified Evidence",
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            weight=100.0,
-            reason="Pathway verified fact requirements data is malformed.",
-            gate=True,
-            is_verified=False,
+    if sess is not None and getattr(pathway, "id", None) is not None:
+        all_candidate_facts = (
+            sess.query(models.VerifiedFact)
+            .filter(
+                models.VerifiedFact.subject_type == "pathway",
+                models.VerifiedFact.subject_id == pathway.id,
+            )
+            .all()
         )
-        return PathwayAssessment(
-            pathway_id=pathway.id,
-            from_level=pathway.from_level,
-            to_level=pathway.to_level,
-            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-            criteria=[c],
-            summary="Malformed verified fact requirements.",
-        )
+        if not all_candidate_facts and pathway.current_fact_id is None:
+            c = CriterionAssessment(
+                name="Verified Evidence",
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                weight=100.0,
+                reason="Pathway has no current verified fact linked to it.",
+                missing_inputs=["pathway.current_fact_id"],
+                gate=True,
+                is_verified=False,
+            )
+            return PathwayAssessment(
+                pathway_id=pathway.id,
+                from_level=pathway.from_level,
+                to_level=pathway.to_level,
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                criteria=[c],
+                summary="Cannot confirm pathway eligibility: missing verified evidence fact.",
+                effective_academic_year=effective_academic_year,
+            )
+
+        if all_candidate_facts and any(f.verification_status == "superseded" for f in all_candidate_facts) and not any(f.verification_status == "current" for f in all_candidate_facts):
+            c = CriterionAssessment(
+                name="Verified Evidence",
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                weight=100.0,
+                reason="Linked verified fact is superseded, not current.",
+                missing_inputs=["pathway.current_fact_status"],
+                gate=True,
+                is_verified=False,
+            )
+            return PathwayAssessment(
+                pathway_id=pathway.id,
+                from_level=pathway.from_level,
+                to_level=pathway.to_level,
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                criteria=[c],
+                summary="Cannot confirm pathway eligibility: linked fact is not current.",
+                effective_academic_year=effective_academic_year,
+            )
+
+        if all_candidate_facts and any(_is_expired(f.effective_to, now) for f in all_candidate_facts if f.verification_status == "current"):
+            c = CriterionAssessment(
+                name="Verified Evidence",
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                weight=100.0,
+                reason="Linked verified fact has expired.",
+                missing_inputs=["pathway.fact_validity"],
+                gate=True,
+                is_verified=False,
+            )
+            return PathwayAssessment(
+                pathway_id=pathway.id,
+                from_level=pathway.from_level,
+                to_level=pathway.to_level,
+                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                criteria=[c],
+                summary="Cannot confirm pathway eligibility: linked fact has expired.",
+                effective_academic_year=effective_academic_year,
+            )
+
+        resolved = resolve_pathway_facts(sess, pathway, now=now)
+        effective_academic_year = resolved.effective_academic_year
+        rules_fact = resolved.facts.get("admission.rules") or resolved.facts.get("admission.requirements") or {}
+        marks_fact = resolved.facts.get("admission.marks") or resolved.facts.get("admission.requirements")
+
+        for k, src in resolved.sources.items():
+            f_row = resolved.fact_rows.get(k)
+            evidence_list.append({
+                "fact_key": k,
+                "url": src.url,
+                "publisher": src.publisher,
+                "verified_at": f_row.verified_at if f_row else None,
+                "fingerprint_prefix": src.content_fingerprint[:12] if src.content_fingerprint else None,
+                "academic_year": f_row.effective_academic_year if f_row else None,
+            })
+    else:
+        req = pathway.requirements_json if isinstance(pathway.requirements_json, dict) else {}
+        rules_fact = req
+        marks_fact = req
+        effective_academic_year = pathway.effective_academic_year
 
     # 2. Education Level Check
     pathway_from_norm = _norm(pathway.from_level)
@@ -276,9 +288,7 @@ def evaluate_pathway(
             )
 
     # 3. Branch Mapping Check
-    # Controlled vocabulary: unrecognized branch MUST return INSUFFICIENT_VERIFIED_DATA, never NOT_ELIGIBLE
-    # Reads branch eligibility ONLY from current verified fact, NEVER from pathway.branch_mapping.
-    fact_branch_mapping = requirements.get("branch_mapping")
+    fact_branch_mapping = rules_fact.get("branch_mapping") if isinstance(rules_fact, dict) else None
     student_branch_raw = profile.current_branch
 
     if not student_branch_raw or not str(student_branch_raw).strip():
@@ -296,7 +306,6 @@ def evaluate_pathway(
     else:
         canon_b = canonical_branch(student_branch_raw)
         if canon_b is None:
-            # UNRECOGNIZED: Must return insufficient_verified_data, NEVER not_eligible
             criteria.append(
                 CriterionAssessment(
                     name="Branch Eligibility",
@@ -309,7 +318,6 @@ def evaluate_pathway(
                 )
             )
         elif fact_branch_mapping is None:
-            # Fact has no branch mapping information
             criteria.append(
                 CriterionAssessment(
                     name="Branch Eligibility",
@@ -322,7 +330,6 @@ def evaluate_pathway(
                 )
             )
         elif isinstance(fact_branch_mapping, str) and fact_branch_mapping.strip().lower() == "any":
-            # Explicit 'any' value: candidates from any discipline are eligible
             criteria.append(
                 CriterionAssessment(
                     name="Branch Eligibility",
@@ -334,7 +341,6 @@ def evaluate_pathway(
                 )
             )
         else:
-            # Recognized branch: check against structured branch_mapping from verified fact
             is_branch_allowed = False
             if isinstance(fact_branch_mapping, dict):
                 norm_mapping_keys = {canonical_branch(k) or _norm(k): v for k, v in fact_branch_mapping.items()}
@@ -366,34 +372,34 @@ def evaluate_pathway(
                     )
                 )
 
-    # 4. Minimum Marks Percent by Category and PWD Check
-    marks_mapping = requirements.get("min_marks_percent_by_category", {})
-    if not isinstance(marks_mapping, dict) or "default" not in marks_mapping:
+    # 4. Minimum Marks Percent Check
+    if marks_fact is None or not isinstance(marks_fact, dict):
         criteria.append(
             CriterionAssessment(
                 name="Academic Marks",
                 status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
                 weight=25.0,
-                reason="Official rules do not provide valid min_marks_percent_by_category",
+                reason="Official minimum qualifying marks have not been established for this academic cycle.",
+                missing_inputs=["pathway.admission.marks"],
                 gate=True,
-                is_verified=True,
+                is_verified=False,
             )
         )
     else:
-        threshold_candidates = [
-            v for v in marks_mapping.values()
-            if isinstance(v, (int, float)) and not isinstance(v, bool)
-        ]
-        pwd_threshold = requirements.get("min_marks_percent_pwd")
-        has_pwd_threshold = (
-            isinstance(pwd_threshold, (int, float)) and not isinstance(pwd_threshold, bool)
-        )
-        if has_pwd_threshold:
-            threshold_candidates.append(pwd_threshold)
+        default_threshold = marks_fact.get("min_marks_percent_default")
+        reserved_threshold = marks_fact.get("min_marks_percent_reserved")
+        pwd_threshold = marks_fact.get("min_marks_percent_pwd")
 
-        highest_threshold = max(threshold_candidates)
-        lowest_threshold = min(threshold_candidates)
-        default_threshold = marks_mapping["default"]
+        # Backwards compatibility with category marks mapping
+        if default_threshold is None and "min_marks_percent_by_category" in marks_fact:
+            cat_map = marks_fact["min_marks_percent_by_category"]
+            default_threshold = cat_map.get("default")
+            res_cands = [v for k, v in cat_map.items() if k != "default" and isinstance(v, (int, float))]
+            reserved_threshold = min(res_cands) if res_cands else default_threshold
+            if pwd_threshold is None:
+                pwd_threshold = marks_fact.get("min_marks_percent_pwd")
+
+        reserved_categories = rules_fact.get("reserved_categories", ["SC", "ST", "SEBC", "EWS"]) if isinstance(rules_fact, dict) else ["SC", "ST", "SEBC", "EWS"]
 
         marks = profile.marks_percent
         if marks is None:
@@ -408,119 +414,151 @@ def evaluate_pathway(
                     is_verified=True,
                 )
             )
-        elif marks >= highest_threshold:
-            # Marks meet the highest threshold: eligible unconditionally
+        elif default_threshold is not None and marks >= default_threshold:
             criteria.append(
                 CriterionAssessment(
                     name="Academic Marks",
                     status=EligibilityStatus.ELIGIBLE,
                     weight=25.0,
-                    reason=f"Marks ({marks}%) satisfy the highest official requirement of {highest_threshold}%",
+                    reason=f"Marks ({marks}%) satisfy the general minimum requirement of {default_threshold}%",
                     gate=True,
                     is_verified=True,
                 )
             )
-        elif marks < lowest_threshold:
-            # Marks are below every threshold: not_eligible unconditionally
+        elif reserved_threshold is not None and marks < reserved_threshold:
             criteria.append(
                 CriterionAssessment(
                     name="Academic Marks",
                     status=EligibilityStatus.NOT_ELIGIBLE,
                     weight=25.0,
-                    reason=f"Marks ({marks}%) are below every official threshold (minimum required is {lowest_threshold}%)",
+                    reason=f"Marks ({marks}%) are below every official threshold (minimum reserved requirement is {reserved_threshold}%)",
                     gate=True,
                     is_verified=True,
                 )
             )
         else:
-            # In-between case: lowest_threshold <= marks < highest_threshold
-            # Student threshold is the lowest of the thresholds their category and is_pwd status qualify for.
-            # Never silently fall back to default.
-            missing_inputs: list[str] = []
-            qualifying_thresholds: list[tuple[float, str]] = []
-
-            # 1. Match category
+            # In-between range: reserved_threshold <= marks < default_threshold
             student_cat_raw = profile.category
-            cat_matched = False
-            matched_cat_name = None
-            cat_threshold = None
+            cat_norm = str(student_cat_raw).strip().lower() if student_cat_raw else None
 
-            if not student_cat_raw or not str(student_cat_raw).strip():
-                missing_inputs.append("category")
-            else:
-                cat_norm = str(student_cat_raw).strip().lower()
-                for k, v in marks_mapping.items():
-                    if k == "default":
-                        continue
-                    if k.lower() == cat_norm:
-                        cat_matched = True
-                        matched_cat_name = k
-                        cat_threshold = v
-                        break
-                if not cat_matched:
-                    canon_c = _CATEGORY_ALIASES.get(cat_norm)
-                    if canon_c is not None:
-                        for k, v in marks_mapping.items():
-                            if k == "default":
-                                continue
-                            if _CATEGORY_ALIASES.get(k.lower()) == canon_c:
-                                cat_matched = True
-                                matched_cat_name = k
-                                cat_threshold = v
-                                break
-                        if not cat_matched and canon_c in ("general", "open", "ur"):
-                            cat_matched = True
-                            matched_cat_name = "General"
-                            cat_threshold = default_threshold
-                        elif not cat_matched:
-                            # Recognised category that is neither General/Open nor in the mapping
-                            # Entry is not established in the verified fact -> insufficient_verified_data
-                            missing_inputs.append("category")
+            if not student_cat_raw or not cat_norm:
+                criteria.append(
+                    CriterionAssessment(
+                        name="Academic Marks",
+                        status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                        weight=25.0,
+                        reason=f"Marks ({marks}%) fall in the reserved relaxation range ({reserved_threshold}%–{default_threshold}%) — your category is not stated",
+                        missing_inputs=["category"],
+                        gate=True,
+                        is_verified=True,
+                    )
+                )
+            elif cat_norm in ("obc", "other backward classes"):
+                criteria.append(
+                    CriterionAssessment(
+                        name="Academic Marks",
+                        status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                        weight=25.0,
+                        reason=f"Marks ({marks}%) fall in the relaxation range ({reserved_threshold}%–{default_threshold}%), but official rules specify reservations for Gujarat state category 'SEBC'. Candidates with Central/other OBC status must confirm whether they qualify under Gujarat SEBC certification with ACPC.",
+                        missing_inputs=["pathway.reserved_categories.obc"],
+                        gate=True,
+                        is_verified=True,
+                    )
+                )
+            elif cat_norm in ("general", "open", "ur"):
+                if profile.is_pwd is True:
+                    if pwd_threshold is not None:
+                        if marks >= pwd_threshold:
+                            criteria.append(
+                                CriterionAssessment(
+                                    name="Academic Marks",
+                                    status=EligibilityStatus.ELIGIBLE,
+                                    weight=25.0,
+                                    reason=f"Marks ({marks}%) satisfy the PWD relaxation requirement of {pwd_threshold}%",
+                                    gate=True,
+                                    is_verified=True,
+                                )
+                            )
+                        else:
+                            criteria.append(
+                                CriterionAssessment(
+                                    name="Academic Marks",
+                                    status=EligibilityStatus.NOT_ELIGIBLE,
+                                    weight=25.0,
+                                    reason=f"Marks ({marks}%) are below required {pwd_threshold}% for PWD reservation",
+                                    gate=True,
+                                    is_verified=True,
+                                )
+                            )
                     else:
-                        missing_inputs.append("category")
-
-                if not cat_matched and "category" not in missing_inputs:
-                    missing_inputs.append("category")
-
-            if cat_threshold is not None:
-                qualifying_thresholds.append((cat_threshold, f"category {matched_cat_name}"))
-
-            # 2. Check PWD status
-            if has_pwd_threshold:
-                if profile.is_pwd is True:
-                    qualifying_thresholds.append((pwd_threshold, "PWD reservation"))
-                elif profile.is_pwd is None:
-                    if marks >= pwd_threshold:
-                        missing_inputs.append("is_pwd")
-            else:
-                # Absent min_marks_percent_pwd means undecided, not 'no relaxation'
-                if profile.is_pwd is True:
-                    missing_inputs.append("min_marks_percent_pwd")
-                elif profile.is_pwd is None:
-                    missing_inputs.append("is_pwd")
-
-            # 3. Decision for in-between marks
-            if qualifying_thresholds:
-                best_threshold, best_reason = min(qualifying_thresholds, key=lambda x: x[0])
-                if marks >= best_threshold:
+                        criteria.append(
+                            CriterionAssessment(
+                                name="Academic Marks",
+                                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                                weight=25.0,
+                                reason=f"Marks ({marks}%) require official confirmation of PWD relaxation cutoff, which is not stated in the verified notice.",
+                                missing_inputs=["pathway.min_marks_percent_pwd"],
+                                gate=True,
+                                is_verified=True,
+                            )
+                        )
+                elif profile.is_pwd is False:
                     criteria.append(
                         CriterionAssessment(
                             name="Academic Marks",
-                            status=EligibilityStatus.ELIGIBLE,
+                            status=EligibilityStatus.NOT_ELIGIBLE,
                             weight=25.0,
-                            reason=f"Marks ({marks}%) satisfy the relaxed requirement of {best_threshold}% for {best_reason}",
+                            reason=f"Marks ({marks}%) are below required {default_threshold}% for General/Open category",
                             gate=True,
                             is_verified=True,
                         )
                     )
-                elif missing_inputs:
+                else:
+                    if pwd_threshold is not None and marks >= pwd_threshold:
+                        criteria.append(
+                            CriterionAssessment(
+                                name="Academic Marks",
+                                status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
+                                weight=25.0,
+                                reason=f"Marks ({marks}%) require verification of is_pwd to evaluate relaxation eligibility",
+                                missing_inputs=["is_pwd"],
+                                gate=True,
+                                is_verified=True,
+                            )
+                        )
+                    else:
+                        criteria.append(
+                            CriterionAssessment(
+                                name="Academic Marks",
+                                status=EligibilityStatus.NOT_ELIGIBLE,
+                                weight=25.0,
+                                reason=f"Marks ({marks}%) are below required {default_threshold}% for General/Open category",
+                                gate=True,
+                                is_verified=True,
+                            )
+                        )
+            else:
+                norm_reserved = {c.strip().lower() for c in reserved_categories}
+                canon_cat = _CATEGORY_ALIASES.get(cat_norm, cat_norm)
+                if cat_norm in norm_reserved or canon_cat in norm_reserved:
+                    criteria.append(
+                        CriterionAssessment(
+                            name="Academic Marks",
+                            status=EligibilityStatus.POTENTIALLY_ELIGIBLE,
+                            weight=25.0,
+                            reason=f"Marks ({marks}%) qualify for the reserved category threshold ({reserved_threshold}%). Confirm both the marks relaxation and your reservation eligibility with ACPC during application.",
+                            gate=True,
+                            is_verified=True,
+                        )
+                    )
+                elif cat_norm in CONTROLLED_CATEGORY_VOCABULARY or canon_cat in CONTROLLED_CATEGORY_VOCABULARY:
                     criteria.append(
                         CriterionAssessment(
                             name="Academic Marks",
                             status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
                             weight=25.0,
-                            reason=f"Marks ({marks}%) require verification of {', '.join(missing_inputs)} to evaluate relaxation eligibility",
-                            missing_inputs=missing_inputs,
+                            reason=f"Marks ({marks}%) fall in the reserved relaxation range ({reserved_threshold}%–{default_threshold}%), but category '{student_cat_raw}' is not listed among established reserved categories.",
+                            missing_inputs=["pathway.reserved_categories"],
                             gate=True,
                             is_verified=True,
                         )
@@ -529,25 +567,14 @@ def evaluate_pathway(
                     criteria.append(
                         CriterionAssessment(
                             name="Academic Marks",
-                            status=EligibilityStatus.NOT_ELIGIBLE,
+                            status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
                             weight=25.0,
-                            reason=f"Marks ({marks}%) are below required {best_threshold}% for {best_reason}",
+                            reason=f"Category '{student_cat_raw}' is not recognized in official category vocabulary",
+                            missing_inputs=["category"],
                             gate=True,
                             is_verified=True,
                         )
                     )
-            else:
-                criteria.append(
-                    CriterionAssessment(
-                        name="Academic Marks",
-                        status=EligibilityStatus.INSUFFICIENT_VERIFIED_DATA,
-                        weight=25.0,
-                        reason=f"Marks ({marks}%) require verification of {', '.join(missing_inputs or ['category'])} to evaluate relaxation eligibility",
-                        missing_inputs=missing_inputs or ["category"],
-                        gate=True,
-                        is_verified=True,
-                    )
-                )
 
     # 5. Domicile / State Check
     if pathway.state and pathway.state.strip().lower() != "all":
@@ -588,9 +615,49 @@ def evaluate_pathway(
                 )
             )
 
-    # Overall evaluation
+    # 6. Unmodeled Conditions List
+    unmodeled_conditions: list[str] = [
+        "Qualifying Diploma institution must be approved by AICTE and situated in the State of Gujarat.",
+    ]
+
+    ddcet_stated = False
+    status_field = profile.entrance_exam_status
+    if isinstance(status_field, str) and "ddcet" in status_field.lower():
+        ddcet_stated = True
+    elif isinstance(status_field, dict):
+        exam_name = str(status_field.get("exam", "")).lower()
+        status_val = str(status_field.get("status", "")).lower()
+        if "ddcet" in exam_name and (not status_val or status_val in ("appeared", "qualified", "passed", "registered", "yes")):
+            ddcet_stated = True
+    elif isinstance(status_field, list):
+        for item in status_field:
+            if isinstance(item, str) and "ddcet" in item.lower():
+                ddcet_stated = True
+                break
+            elif isinstance(item, dict):
+                exam_name = str(item.get("exam", "")).lower()
+                status_val = str(item.get("status", "")).lower()
+                if "ddcet" in exam_name and (not status_val or status_val in ("appeared", "qualified", "passed", "registered", "yes")):
+                    ddcet_stated = True
+                    break
+    if not ddcet_stated:
+        unmodeled_conditions.append(
+            "Candidate must appear for the Common Entrance Test (DDCET) for the current admission year."
+        )
+
+    unmodeled_conditions.append(
+        "Submission of supporting certificates (e.g. marksheet, school leaving, caste/income certificates as applicable)."
+    )
+
+    if profile.category and str(profile.category).strip().lower() not in ("general", "open", "ur"):
+        unmodeled_conditions.append(
+            "Candidate must satisfy Gujarat-origin eligibility requirements for reserved category seats."
+        )
+
+    # 7. Overall Evaluation
     has_failed = any(c.status is EligibilityStatus.NOT_ELIGIBLE for c in criteria)
     has_undecided = any(c.status is EligibilityStatus.INSUFFICIENT_VERIFIED_DATA for c in criteria)
+    has_potentially = any(c.status is EligibilityStatus.POTENTIALLY_ELIGIBLE for c in criteria)
 
     if has_failed:
         overall_status = EligibilityStatus.NOT_ELIGIBLE
@@ -598,6 +665,12 @@ def evaluate_pathway(
     elif has_undecided:
         overall_status = EligibilityStatus.INSUFFICIENT_VERIFIED_DATA
         summary = "Additional profile details or verified documents are needed to confirm pathway eligibility."
+    elif unmodeled_conditions:
+        overall_status = EligibilityStatus.POTENTIALLY_ELIGIBLE
+        summary = f"You are potentially eligible for {pathway.from_level} → {pathway.to_level} lateral entry under {pathway.authority}, subject to unmodeled admission rules and verification."
+    elif has_potentially:
+        overall_status = EligibilityStatus.POTENTIALLY_ELIGIBLE
+        summary = f"You are potentially eligible for {pathway.from_level} → {pathway.to_level} lateral entry under {pathway.authority}."
     else:
         overall_status = EligibilityStatus.ELIGIBLE
         summary = f"You are officially eligible for {pathway.from_level} → {pathway.to_level} lateral entry under {pathway.authority}."
@@ -609,4 +682,7 @@ def evaluate_pathway(
         status=overall_status,
         criteria=criteria,
         summary=summary,
+        unmodeled_conditions=unmodeled_conditions,
+        effective_academic_year=effective_academic_year,
+        evidence=evidence_list,
     )

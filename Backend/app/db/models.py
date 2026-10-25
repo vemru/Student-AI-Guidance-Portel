@@ -274,6 +274,8 @@ class EducationPathway(Base):
     state = Column(String(100), nullable=False)
     requirements_json = Column(JSON, nullable=False)
     effective_academic_year = Column(String(50), nullable=False)
+    # DEPRECATED: pathway facts are resolved dynamically by fact_key via resolve_pathway_facts.
+    # Left NULL on new writes; retained as nullable column for backwards compatibility.
     current_fact_id = Column(
         Integer, ForeignKey("verified_facts.id"), nullable=True, index=True
     )
