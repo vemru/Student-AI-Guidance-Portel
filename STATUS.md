@@ -1,5 +1,53 @@
 # Project Status
 
+## 2026-10-26 — AGENTS.md tracked & .gitignore restored
+
+- `AGENTS.md` committed and pushed to `origin/main` to establish teaching-and-reporting rules across all agents.
+- `.gitignore` restored to its original state so that local agent instruction ignores remain intact while keeping `AGENTS.md` tracked in git.
+- Net diff between commit `c8b9d44` and `92fd21a` on `main` is strictly `AGENTS.md` (+30 lines).
+
+## 2026-10-25 / 2026-10-26 — Multi-fact pathway architecture & deterministic lateral entry live in production
+
+- **Multi-Fact Pathway Resolution**: Redesigned education pathways to resolve multiple verified facts atomically (`admission.rules` and `admission.marks`). Exact-cycle facts take priority over `cycle_independent` ones for the same fact key. Deprecated and nulled `education_pathways.current_fact_id`, merging all active facts for a pathway into `requirements_json` and projecting `branch_mapping`.
+- **Deterministic Marks & Category Logic**:
+  - General / Open: requires `min_marks_percent_default` (45.0% for ACPC D2D). Below threshold without PWD fails unconditionally.
+  - Reserved Categories (`SC`, `ST`, `SEBC`, `EWS`): qualifying marks (40.0%–45.0%) yield `POTENTIALLY_ELIGIBLE` with guidance advising students to confirm both the marks relaxation and their category eligibility with ACPC during application.
+  - `OBC` Distinction: In-between marks with category `OBC` yield `INSUFFICIENT_VERIFIED_DATA` with `missing_inputs=["pathway.reserved_categories.obc"]`, explaining that official Gujarat rules require `SEBC` certification.
+  - PWD Relaxation: Handled via dedicated `min_marks_percent_pwd`. If absent from the verified fact, yields `missing_inputs=["pathway.min_marks_percent_pwd"]` without asking the student for `is_pwd`.
+  - Counsellor Gap Filter: Updated `_scholarship_actions` so pathway-side gaps (`pathway.*`) are filtered out and never generate misleading "Add your X" profile actions for students.
+- **Unmodeled Conditions & Evidence Reporting**:
+  - Evaluation results now report explicit `unmodeled_conditions` (AICTE Gujarat institution approval, DDCET appearance verified against `entrance_exam_status`, supporting certificates, and Gujarat-origin reservation criteria).
+  - Overall pathway status is capped at `POTENTIALLY_ELIGIBLE` whenever unmodeled conditions exist (never falsely claims full eligibility).
+  - Assessment carries full fact provenance: source URLs, publishers, verification timestamps, and SHA-256 fingerprint prefixes.
+- **CLI Loader Enhancements (`scripts/load_verified_fact.py`)**:
+  - Mutually exclusive modes: `--create`, `--add-fact`, and `--supersede`. Dry-run by default, requiring explicit `--write` to commit.
+  - Validates payloads against strict allowed-key schemas for rules and marks.
+- **Production Rollout & Live Data Seeding**:
+  - Rehearsed clean backup/restore and loader modes on `scratch_rehearsal_db` before modifying production.
+  - Verified SHA-256 hashes of raw official PDFs:
+    - 2024 D2D Engineering Notification (`admission.rules`, cycle-independent): `5b7a56b51b18ead6040c56b67608f8e55822b435eb053144489f2e15e6ad9c7d`
+    - 2026 D2D Cutoff Notice (`admission.marks`, 2026-2027): `d97330b23cdb00717464e20cf4b8fde45bbdc13b0bb35ab922fa713b5ede201a`
+  - Successfully loaded both verified facts for ACPC Gujarat Diploma → Undergraduate lateral entry into production `scholarship_db`.
+- **Test Suite**: Expanded to **215 passed, 2 skipped** (217 total). Rebuilt and verified `backend_web_1` container live.
+
+## 2026-10-23 — Strict S3WaaS tenant allowlist & verified sources audit log
+
+- **S3WaaS Tenant Path-Prefix Restriction**: Replaced bare hostname matching for `cdnbbsr.s3waas.gov.in` with strict path-prefix validation requiring the exact ACPC tenant prefix (`/s35938b4d054136e5d59ada6ec9c295d7a/`), path normalization, and rejection of traversal (`..`), percent-encoding (`%2e`, `%2f`), consecutive slashes, and embedded userinfo.
+- **Confirmed Domain Enforcement**: Unconfirmed allowlist domains are rejected unless explicitly overridden; confirmed domains include `acpc.gujarat.gov.in`, `gujacpc.admissions.nic.in`, and the restricted S3WaaS tenant prefix.
+- **Official Sources Log**: Established `planning-files/VERIFIED_SOURCES_LOG.md` detailing official domain confirmations, verification chains, and legal citations maintained manually.
+
+## 2026-10-21 / 2026-10-22 — Evidence sources, verified facts seam, privacy-preserving guidance & fail-closed security
+
+- **Verified Facts & Evidence Sources Architecture**:
+  - Added `evidence_sources` and `verified_facts` tables via Alembic migration (`b8c4d2e1a90f`).
+  - Implemented duck-typed read seam: verified facts override raw directory values for scholarship and pathway decisions.
+  - Automatic SHA-256 fingerprinting of source notices; facts never overwritten in place (superseded facts retain history).
+  - Explicit authority scopes (`["pathway.admission.rules"]` etc.) prevent wildcard overreach.
+- **Privacy & Security Hardening**:
+  - LLM guidance prompts are built strictly from eligibility results and reasons; sensitive student profile inputs (income, disability, caste) are excluded from external LLM contexts.
+  - Fail-closed security: removed hardcoded config defaults, requiring explicit non-placeholder `SECRET_KEY` and `DATABASE_URL`.
+  - Added optional gender eligibility check (Pragati scheme no longer defaults to eligible when gender is unstated).
+
 ## 2026-09-21 — Laptop boot fixed (emergency mode + root locked)
 
  From CachyOS live ISO (`/dev/nvme0n1p6` btrfs `@`, `/dev/nvme0n1p7` vfat `/boot`):
@@ -196,10 +244,12 @@ was replaced with one ChatGPT-style chat (`tui/sagp/screens/chat.py`):
 - TUI pilot (fresh login): login dismisses, panes fetch data — **pass**.
 - TUI pilot (saved session): no login screen, panes still fetch data — **pass**.
 
-## Smoke environment (running now, throwaway — not for real data)
+## Current Test Suite & Production Stack (Verified 2026-10-26)
 
-- Postgres: `sagp-smoke-pg` container on `localhost:5433` (`docker stop sagp-smoke-pg` to remove; `docker rm sagp-smoke-pg` to delete).
-- API: uvicorn on `http://localhost:8000` with `DATABASE_URL=postgresql://postgres:smoke-test-pw@localhost:5433/scholarship_db`. Stop with `pkill -f 'uvicorn app.main:app'`.
-- Alembic migrations apply cleanly to a fresh DB, single head (`... → 2d9e8b7c6a5f`).
-- Backend pytest suite: **17 passed**.
-- Test user: `smoke@test.com / securepass123`.
+- **Test Suite**: **215 passed, 2 skipped** (hermetic pytest in container).
+- **Alembic Head**: `b8c4d2e1a90f` (10 tables: `alembic_version`, `colleges`, `education_pathways`, `evidence_sources`, `scholarships`, `student_preferences`, `student_profiles`, `user_scholarships`, `users`, `verified_facts`).
+- **Live Containers**:
+  - `backend_web_1` (`localhost/backend_web:latest`): FastAPI/Uvicorn on port 8000 (`/health`: ok, `/health/database`: connected, restart count: 0).
+  - `backend_db_1` (`postgres:15`): PostgreSQL 15 on port 5432 (`scholarship_db`).
+- **Backup Standard**: Full binary dumps (`pg_dump -Fc`) saved to `/home/vamshi/backups/student-ai-guidance-portal/<timestamp>` with `0700`/`0600` permissions, `SHA256SUMS`, `latest` symlink, and verified via `pg_restore -l`.
+- **Live Pathway Data**: ACPC Gujarat Diploma → Undergraduate (ID 1) active with verified multi-fact evidence (`admission.rules` + `admission.marks`).
