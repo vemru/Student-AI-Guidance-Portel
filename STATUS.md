@@ -1,24 +1,42 @@
 # Project Status
 
+## Current state (Verified 2026-10-26)
+
+- **Test Suite**: **215 passed, 2 skipped** (hermetic pytest in container).
+- **Alembic Head**: `b8c4d2e1a90f` (10 tables: `alembic_version`, `colleges`, `education_pathways`, `evidence_sources`, `scholarships`, `student_preferences`, `student_profiles`, `user_scholarships`, `users`, `verified_facts`).
+- **Live Containers**:
+  - `backend_web_1` (`localhost/backend_web:latest`): FastAPI/Uvicorn on port 8000 (`/health`: ok, `/health/database`: connected, restart count: 0).
+  - `backend_db_1` (`postgres:15`): PostgreSQL 15 on port 5432 (`scholarship_db`).
+- **Backup Standard**: Full binary dumps (`pg_dump -Fc`) saved to `/home/vamshi/backups/student-ai-guidance-portal/<timestamp>` with `0700`/`0600` permissions, `SHA256SUMS`, `latest` symlink, and verified via `pg_restore -l`.
+- **Live Pathway Data**: ACPC Gujarat Diploma → Undergraduate (ID 1) active with verified multi-fact evidence (`admission.rules` + `admission.marks`).
+
+## Open items / next steps
+
+1. **GTU/AICTE Source Onboarding**: Onboard and confirm official AICTE / GTU source domains to resolve the institutional unmodeled condition (`"Qualifying Diploma institution must be approved by AICTE and situated in the State of Gujarat"`), enabling programmatic verification against accredited institution registries.
+2. **Cutoff Fact Refresh Path**: Implement a documented refresh / supersede pipeline for the 2026–2027 `admission.marks` fact as subsequent admission rounds, revision notices, or final seat allotment cutoffs are released by ACPC.
+3. **Scheduled Pre-Cycle Verification Batch**: Configure a recurring pre-cycle batch job to scan allowlisted official admission and scholarship portals, detecting notice updates or checksum changes ahead of each admission cycle opening.
+
 ## 2026-10-26 — AGENTS.md tracked & .gitignore restored
 
 - `AGENTS.md` committed and pushed to `origin/main` to establish teaching-and-reporting rules across all agents.
 - `.gitignore` restored to its original state so that local agent instruction ignores remain intact while keeping `AGENTS.md` tracked in git.
 - Net diff between commit `c8b9d44` and `92fd21a` on `main` is strictly `AGENTS.md` (+30 lines).
 
-## 2026-10-25 / 2026-10-26 — Multi-fact pathway architecture & deterministic lateral entry live in production
+## 2026-10-25 / 2026-10-26 — Multi-fact pathway architecture & deterministic lateral entry live in production (commit `c8b9d44`)
 
 - **Multi-Fact Pathway Resolution**: Redesigned education pathways to resolve multiple verified facts atomically (`admission.rules` and `admission.marks`). Exact-cycle facts take priority over `cycle_independent` ones for the same fact key. Deprecated and nulled `education_pathways.current_fact_id`, merging all active facts for a pathway into `requirements_json` and projecting `branch_mapping`.
 - **Deterministic Marks & Category Logic**:
-  - General / Open: requires `min_marks_percent_default` (45.0% for ACPC D2D). Below threshold without PWD fails unconditionally.
-  - Reserved Categories (`SC`, `ST`, `SEBC`, `EWS`): qualifying marks (40.0%–45.0%) yield `POTENTIALLY_ELIGIBLE` with guidance advising students to confirm both the marks relaxation and their category eligibility with ACPC during application.
-  - `OBC` Distinction: In-between marks with category `OBC` yield `INSUFFICIENT_VERIFIED_DATA` with `missing_inputs=["pathway.reserved_categories.obc"]`, explaining that official Gujarat rules require `SEBC` certification.
+  - General / Open: requires `min_marks_percent_default` (45.0% for ACPC D2D). Marks `>= 45.0%` pass directly as `ELIGIBLE` for academic marks.
+  - Reserved Relaxation Band: The relaxed cutoff band spans `[40.0%, 45.0%)` — inclusive of 40.0% at the lower boundary up to (but not including) 45.0%. For qualifying reserved categories (`SC`, `ST`, `SEBC`, `EWS`), marks in this range yield `POTENTIALLY_ELIGIBLE` with guidance advising students to confirm both the marks relaxation and their reservation eligibility with ACPC during application.
+  - Below 40.0% Cutoff: Marks `< 40.0%` fail unconditionally (`NOT_ELIGIBLE`) across all categories, including reserved categories ("below every official threshold (minimum reserved requirement is 40.0%)").
+  - `OBC` Distinction: In-between marks (`40.0% <= marks < 45.0%`) with category `OBC` yield `INSUFFICIENT_VERIFIED_DATA` with `missing_inputs=["pathway.reserved_categories.obc"]`, explaining that official Gujarat rules require `SEBC` certification.
   - PWD Relaxation: Handled via dedicated `min_marks_percent_pwd`. If absent from the verified fact, yields `missing_inputs=["pathway.min_marks_percent_pwd"]` without asking the student for `is_pwd`.
   - Counsellor Gap Filter: Updated `_scholarship_actions` so pathway-side gaps (`pathway.*`) are filtered out and never generate misleading "Add your X" profile actions for students.
 - **Unmodeled Conditions & Evidence Reporting**:
-  - Evaluation results now report explicit `unmodeled_conditions` (AICTE Gujarat institution approval, DDCET appearance verified against `entrance_exam_status`, supporting certificates, and Gujarat-origin reservation criteria).
-  - Overall pathway status is capped at `POTENTIALLY_ELIGIBLE` whenever unmodeled conditions exist (never falsely claims full eligibility).
-  - Assessment carries full fact provenance: source URLs, publishers, verification timestamps, and SHA-256 fingerprint prefixes.
+  - Evaluation results report explicit `unmodeled_conditions` (AICTE Gujarat institution approval, DDCET entrance exam appearance, supporting certificates, and Gujarat-origin reservation criteria).
+  - DDCET Evaluation: The DDCET appearance condition is actively evaluated against `profile.entrance_exam_status` (not just surfaced); if the student has already indicated appearing for or passing DDCET, this condition is satisfied and omitted from `unmodeled_conditions`.
+  - Capped Status: Overall pathway status is capped at `POTENTIALLY_ELIGIBLE` whenever unmodeled conditions exist (never falsely claims full eligibility).
+  - Provenance: Assessment carries full fact provenance: source URLs, publishers, verification timestamps, and SHA-256 fingerprint prefixes.
 - **CLI Loader Enhancements (`scripts/load_verified_fact.py`)**:
   - Mutually exclusive modes: `--create`, `--add-fact`, and `--supersede`. Dry-run by default, requiring explicit `--write` to commit.
   - Validates payloads against strict allowed-key schemas for rules and marks.
@@ -48,25 +66,6 @@
   - Fail-closed security: removed hardcoded config defaults, requiring explicit non-placeholder `SECRET_KEY` and `DATABASE_URL`.
   - Added optional gender eligibility check (Pragati scheme no longer defaults to eligible when gender is unstated).
 
-## 2026-09-21 — Laptop boot fixed (emergency mode + root locked)
-
- From CachyOS live ISO (`/dev/nvme0n1p6` btrfs `@`, `/dev/nvme0n1p7` vfat `/boot`):
- `lsblk`, `btrfs subvolume list`, `journalctl --directory=/mnt/var/log/journal -b 0/-1`,
- `cat /boot/limine.conf`, `snapper --no-dbus list`, `pacman.log`.
- Cause: booted snapshot `216 overlay-test2` (`rootflags=subvol=/@/.snapshots/216/snapshot`
- + `overlayfs-setup` tmpfs upper) with `remember_last_entry: yes`, so reboots stuck
- on snapshot. `/boot` (vfat, not overlayed) updated to `linux-cachyos 7.2.6-1` at
- `15:17` while snapshot root stayed `7.2.4-3` -> `mount: /: fsconfig() failed:
- overlay: No changes allowed in reconfigure`, `systemd-remount-fs` exit 32,
- initrd switch-root fails -> emergency. Initrd has no root password, hence
- `Cannot open access to console, the root account is locked`.
- Fix: `snapper delete 215 216`, `limine-update` (both initramfs `~220M` rebuilt,
- BLAKE2 re-enrolled, EFI re-signed), `/boot/limine.conf`: `default_entry: 2`,
- `remember_last_entry: no`, temp root pw `TempFix123` (`chpasswd`, change after
- reboot with `sudo passwd root`). Verified `fstab` UUIDs, `btrfs filesystem df`
- (43% used), `/boot` 66%. Reboot to `linux-cachyos-lts`, then `linux-cachyos`.
- Rule: never `pacman -Syu` inside a `Snapshots` boot, only on main `subvol=/@`.
-
 ## 2026-09-19 — #15 done: route card + on-the-spot discovery (Maharashtra proven)
 
  Diploma→B.Tech shows the lateral-entry route deterministically (state
@@ -74,7 +73,7 @@
  structured candidates: official entities auto-persisted (deduped,
  unverified) and served link-checked; listicles can never become colleges
  (caught live, junk row purged, guard test added). Backend **51 passed**,
- TUI 5 green. Nothing committed.
+ TUI 5 green.
 
 ## 2026-09-19 — #14 done: admission-aware matching + response validation
 
@@ -83,7 +82,7 @@
  fit split (LDCE lateral-entry vs SVNIT no-lateral 10+2+JEE) with reasons;
  validation appends missing colleges under plain headers (no exposed
  thinking, dead links unserved); anti-filler prompt rule; college-targeted
- web query when DB thin. Backend **45 passed**, TUI 5 green. Nothing committed.
+ web query when DB thin. Backend **45 passed**, TUI 5 green.
 
 ## 2026-09-19 — Serper live as primary web tier (key in gitignored `.env` only)
 
@@ -223,33 +222,3 @@ was replaced with one ChatGPT-style chat (`tui/sagp/screens/chat.py`):
 - Deleted: `dashboard.py`, all 5 tab screens, `widgets/` (7 files gone).
 - Verified live: full pilot journey login → setup → recommend → save → saved →
   guidance → help passes against real data (seeded 1 scholarship via temp admin).
-
-## What we've done so far (earlier):
-
-1. **Fixed Dashboard UI Bug**: The TUI application was crashing because the `Dashboard` class (in `tui/sagp/screens/dashboard.py`) was improperly overriding `compose()`. It has been fixed to use `compose_add_child()` and `on_mount()` to add tabs without breaking Textual's internal widgets (`ContentTabs` and `ContentSwitcher`).
-2. **Fixed Premature API Loading**: The tab panes (`ScholarshipsPane`, `CollegesPane`, `BookmarksPane`) were trying to load data (making API requests) instantly on mount, before the user even logged in. This resulted in "All connection attempts failed" popups stacking up. We removed `_load()` from their `on_mount()` events.
-3. **Trigger Data Load After Login**: Added a `load_data()` method to the `Dashboard` and updated `tui/sagp/app.py` so that data is correctly fetched only *after* a successful login.
-
-## What is left to do:
-
-1. ~~**Start the Backend**~~ — **Done (smoke environment).**started for testing.
-2. ~~**Test Authentication Flow**~~ — **Done and passing.** Verified live `register → login → /auth/me`, plus `401` on bookmarks without a token and `403` on scholarship `PATCH` as a non-admin. A Textual pilot test also proved the full TUI path: filling the login form dismisses `LoginScreen` and the dashboard panes fetch data (`Page 1/1 (0 results)` on the empty catalog).
-
-   **Correction to step 3 above:** the `load_data()` wiring was *not* actually in place — `app.py`'s login callback only handled the failure case. Fixed by making `on_login_result` async and awaiting `Dashboard.load_data()` on success (`tui/sagp/app.py`). A second gap found while testing: returning users with a valid saved session skipped login *and* never loaded data. Fixed by calling `load_data()` in `on_mount` when the session validates. Also removed a stray `else: run_worker(load_data())` that fired a duplicate second load on every login — verified exactly 1 request per endpoint in the server log.
-
-## Test results (all passing)
-
-- Backend pytest: **17 passed**.
-- Live API: login → `/auth/me` 200, `/external/sync` without token 401, OpenAPI schema 200.
-- TUI pilot (fresh login): login dismisses, panes fetch data — **pass**.
-- TUI pilot (saved session): no login screen, panes still fetch data — **pass**.
-
-## Current Test Suite & Production Stack (Verified 2026-10-26)
-
-- **Test Suite**: **215 passed, 2 skipped** (hermetic pytest in container).
-- **Alembic Head**: `b8c4d2e1a90f` (10 tables: `alembic_version`, `colleges`, `education_pathways`, `evidence_sources`, `scholarships`, `student_preferences`, `student_profiles`, `user_scholarships`, `users`, `verified_facts`).
-- **Live Containers**:
-  - `backend_web_1` (`localhost/backend_web:latest`): FastAPI/Uvicorn on port 8000 (`/health`: ok, `/health/database`: connected, restart count: 0).
-  - `backend_db_1` (`postgres:15`): PostgreSQL 15 on port 5432 (`scholarship_db`).
-- **Backup Standard**: Full binary dumps (`pg_dump -Fc`) saved to `/home/vamshi/backups/student-ai-guidance-portal/<timestamp>` with `0700`/`0600` permissions, `SHA256SUMS`, `latest` symlink, and verified via `pg_restore -l`.
-- **Live Pathway Data**: ACPC Gujarat Diploma → Undergraduate (ID 1) active with verified multi-fact evidence (`admission.rules` + `admission.marks`).
