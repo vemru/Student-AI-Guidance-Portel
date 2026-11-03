@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import pytest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.abspath("."), "eval"))
@@ -179,3 +180,53 @@ def test_answer_no_live_uses_index_only():
     assert "Live search: disabled" in nolive_report
     assert "https://news.example/fees" not in nolive_report
     assert "https://gov.example/fees" in nolive_report  # answered from the index
+
+
+def test_only_filter_selects_ids_and_main_rejects_unknown(capsys):
+    questions = [{"id": "q1"}, {"id": "q2"}, {"id": "q3"}]
+
+    picked, unknown = run_eval.select_only(questions, "q3, q1")
+    assert [q["id"] for q in picked] == ["q1", "q3"]
+    assert unknown == []
+    picked, unknown = run_eval.select_only(questions, "q1,q9")
+    assert [q["id"] for q in picked] == ["q1"]
+    assert unknown == ["q9"]
+
+    with patch.object(run_eval, "load_questions", return_value=questions), \
+         patch.object(sys, "argv", ["run_eval.py", "answers", "--split", "dev",
+                                    "--only", "q9"]), \
+         pytest.raises(SystemExit) as exc:
+        run_eval.main()
+    assert exc.value.code == 2
+    assert "unknown question id" in capsys.readouterr().err
+
+
+def test_stop_on_error_halts_run_and_counts_llm_calls(capsys):
+    questions = [
+        {"id": "q1", "question": "How do I plan my study path?"},
+        {"id": "q2", "question": "Second question"},
+        {"id": "q3", "question": "Third question"},
+    ]
+    chunks = [{
+        "text": "chunk", "similarity": 0.9,
+        "metadata": {"source_type": "official", "fetched_at": 1700000000,
+                     "source_url": "https://gov.example/one", "title": "Page One"},
+    }]
+
+    with patch("app.llm.plan", return_value={
+        "profile_update": {}, "topic": "general", "needs_fresh": False,
+        "queries": ["plan"]}), \
+         patch("app.llm.ask", side_effect=["Fine [1].", Exception("provider 503")]), \
+         patch("app.llm.embed", return_value=[[0.1] * 8]), \
+         patch("app.store.query_chunks", return_value=chunks), \
+         patch("app.search.web_search", return_value=[]), \
+         tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "report.md")
+        run_eval.run_answers(questions, "dev", out, stop_on_error=True)
+        report = open(out, encoding="utf-8").read()
+        captured = capsys.readouterr().out
+
+    assert "q1" in report and "q2" in report
+    assert "q3" not in report  # never attempted once the run stopped
+    assert "Not run: q3" in captured
+    assert "LLM calls: planner=2 answer=2" in captured  # q2's failed ask attempt counts too
