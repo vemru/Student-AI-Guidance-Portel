@@ -1,5 +1,8 @@
 # config/sources.yaml
 # Human-maintained source list. The agent must not invent URLs or fields.
+# 2026-11-03: 8 problem URLs swapped, 3 thin URLs upgraded, 17 entries added.
+# Every new/swapped URL was search-verified then fetch-checked at ingest parity
+# (extracted char counts recorded in notes).
 
 - id: bls-ooh-global
   kind: page
@@ -48,12 +51,12 @@
 
 - id: uk-national-careers
   kind: page
-  url: https://nationalcareers.service.gov.uk/explore-careers
+  url: https://nationalcareers.service.gov.uk/explore-careers/all-careers
   country: GB
   topic: career
   level: any
   ttl_days: 60
-  notes: UK National Careers Service job profiles across arts, medicine, law, trades, and tech
+  notes: UK National Careers Service job-profile A-Z index; URL upgraded 2026-11-03 to all-careers page (4547 chars fetched; landing page extracted only 611)
 
 - id: germany-daad-programs
   kind: page
@@ -62,7 +65,7 @@
   topic: college
   level: any
   ttl_days: 60
-  notes: DAAD official guide to German higher education degrees and admission requirements
+  notes: DAAD official guide to German degrees and admission requirements (JS-heavy site; all tested DAAD pages extract under 800 chars)
 
 - id: canada-edu-programs
   kind: page
@@ -92,14 +95,14 @@
   notes: UNESCO global classification of education levels and fields of study
 
 # --- Germany ---
-- id: germany-makeitin-qualified-professionals
+- id: germany-anerkennung
   kind: page
-  url: https://www.make-it-in-germany.com/en/visa-recognition/visa-types/qualified-professionals
+  url: https://www.anerkennung-in-deutschland.de/html/en/index.php
   country: DE
-  topic: visa
-  level: working
+  topic: recognition
+  level: any
   ttl_days: 60
-  notes: Federal Government "Make it in Germany" portal - work visa for qualified professionals; verified via search 2026-11-03
+  notes: Federal recognition in Germany portal for foreign qualifications; replaces old id germany-makeitin-qualified-professionals (page was JS-rendered, 93 chars); fetch-checked 2388 chars 2026-11-03
 
 - id: germany-uniassist-apply
   kind: page
@@ -184,14 +187,14 @@
   ttl_days: 60
   notes: KUCCPS state placement service - course placement and career guidance; verified via search 2026-11-03
 
-- id: kenya-cue
+- id: kenya-education-ministry
   kind: page
-  url: https://www.cue.or.ke/
+  url: https://www.education.go.ke/
   country: KE
-  topic: recognition
+  topic: college
   level: any
-  ttl_days: 90
-  notes: Commission for University Education - accreditation and recognition of programmes; verified via search 2026-11-03
+  ttl_days: 60
+  notes: Ministry of Education Kenya - policies, examinations, university chartering; replaces old id kenya-cue (cue.or.ke has incomplete SSL chain); fetch-checked 2613 chars 2026-11-03
 
 - id: kenya-nck
   kind: page
@@ -202,14 +205,14 @@
   ttl_days: 60
   notes: Nursing Council of Kenya - statutory nursing regulator (indexing, exams, registration); verified via search 2026-11-03
 
-- id: kenya-helb
+- id: kenya-hef
   kind: page
-  url: https://www.helb.co.ke/
+  url: https://www.hef.co.ke/
   country: KE
   topic: finance
-  level: ug
+  level: any
   ttl_days: 30
-  notes: Higher Education Loans Board - loans and scholarships for Kenyan students; verified via search 2026-11-03
+  notes: Higher Education Financing (Kenya) - loans, bursaries, scholarships portal; replaces old id kenya-helb (helb.co.ke SSL chain incomplete); fetch-checked 3287 chars 2026-11-03
 
 # --- Nigeria ---
 - id: nigeria-nuc
@@ -268,23 +271,23 @@
   notes: University Grants Commission - standards for Indian higher education; verified via search 2026-11-03
 
 # --- US ---
-- id: us-careeronestop
+- id: us-bls-occupation-finder
   kind: page
-  url: https://www.careeronestop.org/
+  url: https://www.bls.gov/ooh/occupation-finder.htm
   country: US
   topic: career
   level: any
   ttl_days: 60
-  notes: US Department of Labor-sponsored career exploration and training tool; verified via search 2026-11-03
+  notes: BLS OOH occupation finder - full occupation list with pay, education and outlook; replaces old id us-careeronestop (careeronestop.org serves 403 to plain fetchers); fetch-checked 123905 chars 2026-11-03
 
 - id: us-uscis
   kind: page
-  url: https://www.uscis.gov/
+  url: https://www.uscis.gov/working-in-the-united-states
   country: US
   topic: visa
   level: any
   ttl_days: 60
-  notes: USCIS - working and student visa categories for the United States; verified via search 2026-11-03
+  notes: USCIS working in the US - employment-based visa classifications; URL upgraded 2026-11-03 (homepage extracted only 504 chars; this page 3492)
 
 # --- UK ---
 - id: uk-gov-student-visa
@@ -306,23 +309,23 @@
   ttl_days: 60
   notes: Official Australian Government site for international students; verified via search 2026-11-03
 
-- id: au-immigration-study-visa
+- id: au-study-visas
   kind: page
-  url: https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-finder/study
+  url: https://www.studyaustralia.gov.au/en/plan-your-move/visa-application-process
   country: AU
   topic: visa
   level: any
   ttl_days: 60
-  notes: Department of Home Affairs visa finder - Student visa (subclass 500); verified via search 2026-11-03
+  notes: Study Australia student visa application guide; replaces old id au-immigration-study-visa (immi.homeaffairs.gov.au serves 403 to plain fetchers); fetch-checked 4800 chars 2026-11-03
 
-- id: au-studyassist
+- id: au-studyaustralia-courses
   kind: page
-  url: https://www.studyassist.gov.au/
+  url: https://www.studyaustralia.gov.au/en/plan-your-studies/find-a-course
   country: AU
-  topic: finance
-  level: ug
+  topic: admission
+  level: any
   ttl_days: 60
-  notes: Australian Government higher education loans and support information; verified via search 2026-11-03
+  notes: Study Australia official course finder and how to apply; replaces old id au-studyassist (studyassist.gov.au timed out at 15s); fetch-checked 2340 chars 2026-11-03
 
 # --- EU ---
 - id: eu-eures-jobseekers
@@ -363,14 +366,14 @@
   notes: ETS official TOEFL page - format, scores, preparation; verified via search 2026-11-03
 
 # --- Japan ---
-- id: japan-jasso
+- id: japan-studyinjapan-scholarships
   kind: page
-  url: https://www.jasso.go.jp/en/
+  url: https://www.studyinjapan.go.jp/en/planning/scholarships/about-scholarships/
   country: JP
   topic: scholarship
   level: any
   ttl_days: 60
-  notes: JASSO - Japan Student Services Organization, scholarships and support; verified via search 2026-11-03
+  notes: Study in Japan scholarships overview run by JASSO under MEXT; URL upgraded 2026-11-03 from jasso.go.jp/en (was 181 chars; this page 5342)
 
 - id: japan-studyinjapan
   kind: page
@@ -382,21 +385,177 @@
   notes: Official "Study in Japan" site by JASSO under MEXT; verified via search 2026-11-03
 
 # --- South Africa ---
-- id: za-saqa
+- id: za-dhet
   kind: page
-  url: https://www.saqa.org.za/
+  url: https://www.dhet.gov.za/
   country: ZA
-  topic: recognition
+  topic: college
   level: any
-  ttl_days: 90
-  notes: South African Qualifications Authority - NQF and foreign qualification evaluation; confirmed via gov.za directory 2026-11-03
+  ttl_days: 60
+  notes: Department of Higher Education and Training (South Africa) - universities, TVET colleges, NSFAS; replaces old id za-saqa (saqa.org.za SSL chain incomplete); fetch-checked 54788 chars 2026-11-03
 
 # --- Philippines ---
-- id: ph-ched
+- id: ph-ched-caraga
   kind: page
-  url: https://ched.gov.ph/
+  url: https://caraga.ched.gov.ph/
   country: PH
   topic: college
   level: any
   ttl_days: 60
-  notes: Commission on Higher Education (Philippines) central website; verified via search 2026-11-03
+  notes: CHED Caraga regional office (Philippines Commission on Higher Education); replaces old id ph-ched (ched.gov.ph central site serves 403 to plain fetchers); fetch-checked 2853 chars 2026-11-03
+
+# --- Expansion (2026-11-03) ---
+# 17 new entries, each search-verified and fetch-checked at ingest parity.
+
+- id: ca-ircc-work-permits
+  kind: page
+  url: https://www.canada.ca/en/immigration-refugees-citizenship/services/study-canada/work.html
+  country: CA
+  topic: visa
+  level: any
+  ttl_days: 30
+  notes: IRCC work rules for international students (on-campus, off-campus 24h cap, PGWP); fetch-checked 1368 chars 2026-11-03
+
+- id: canada-educanada-work
+  kind: page
+  url: https://www.educanada.ca/live-work-vivre-travailler/work-travail/during-pendant.aspx?lang=eng
+  country: CA
+  topic: visa
+  level: any
+  ttl_days: 60
+  notes: EduCanada official page on working while studying in Canada; fetch-checked 4197 chars 2026-11-03
+
+- id: canada-educanada-scholarships
+  kind: page
+  url: https://www.educanada.ca/scholarships-bourses/index.aspx?lang=eng
+  country: CA
+  topic: scholarship
+  level: any
+  ttl_days: 30
+  notes: EduCanada international scholarships hub (scholarships to/from Canada); fetch-checked 1619 chars 2026-11-03
+
+- id: india-nta-exams
+  kind: page
+  url: https://nta.ac.in/
+  country: IN
+  topic: admission
+  level: ug
+  ttl_days: 30
+  notes: National Testing Agency (India) - JEE Main, CUET, NEET UG exam calendars and notifications; fetch-checked 102129 chars 2026-11-03
+
+- id: india-nios
+  kind: page
+  url: https://www.nios.ac.in/
+  country: IN
+  topic: admission
+  level: any
+  ttl_days: 60
+  notes: NIOS - Government of India open schooling board (secondary, senior secondary, vocational); fetch-checked 1470 chars 2026-11-03
+
+- id: uk-gov-student-finance
+  kind: page
+  url: https://www.gov.uk/student-finance
+  country: GB
+  topic: finance
+  level: any
+  ttl_days: 60
+  notes: GOV.UK student finance - tuition/maintenance loans, eligibility, repayment basics; fetch-checked 2238 chars 2026-11-03
+
+- id: eu-erasmus-students
+  kind: page
+  url: https://erasmus-plus.ec.europa.eu/opportunities/individuals/students
+  country: EU
+  topic: scholarship
+  level: any
+  ttl_days: 30
+  notes: Erasmus+ opportunities for students - exchanges, joint master degrees funding; fetch-checked 1495 chars 2026-11-03
+
+- id: nigeria-federal-scholarship-board
+  kind: page
+  url: https://education.gov.ng/federal-scholarships-board-fsb/
+  country: NG
+  topic: scholarship
+  level: any
+  ttl_days: 60
+  notes: Federal Scholarship Board under the Federal Ministry of Education Nigeria; fetch-checked 8346 chars 2026-11-03
+
+- id: nz-nzqa
+  kind: page
+  url: https://www2.nzqa.govt.nz/
+  country: NZ
+  topic: recognition
+  level: any
+  ttl_days: 90
+  notes: NZQA - New Zealand Qualifications Authority, NQF and International Qualifications Assessment; fetch-checked 1352 chars 2026-11-03
+
+- id: ph-tesda
+  kind: page
+  url: https://www.tesda.gov.ph/
+  country: PH
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: TESDA - Philippine Technical Education and Skills Development Authority (TVET courses, scholarships); fetch-checked 2208 chars 2026-11-03
+
+- id: ph-etesda-online
+  kind: page
+  url: https://e-tesda.gov.ph/course/
+  country: PH
+  topic: career
+  level: any
+  ttl_days: 30
+  notes: TESDA Online Program free course catalog; fetch-checked 5673 chars 2026-11-03
+
+- id: kenya-universities-fund
+  kind: page
+  url: https://www.universitiesfund.go.ke/
+  country: KE
+  topic: finance
+  level: any
+  ttl_days: 60
+  notes: Universities Fund (Kenya) - government funding model and scholarships for university students; fetch-checked 3931 chars 2026-11-03
+
+- id: us-bls-healthcare
+  kind: page
+  url: https://www.bls.gov/ooh/healthcare/
+  country: US
+  topic: job_outlook
+  level: any
+  ttl_days: 30
+  notes: BLS OOH healthcare occupations group - outlook and pay across dozens of health careers; fetch-checked 11078 chars 2026-11-03
+
+- id: us-bls-careeroutlook-education
+  kind: page
+  url: https://www.bls.gov/careeroutlook/2025/article/education-level-and-openings-2024-34.htm
+  country: US
+  topic: job_outlook
+  level: any
+  ttl_days: 30
+  notes: BLS Career Outlook - education level and projected openings 2024-34 projections; fetch-checked 7875 chars 2026-11-03
+
+- id: za-universities-list
+  kind: page
+  url: https://www.education.gov.za/FurtherStudies/Universities.aspx
+  country: ZA
+  topic: college
+  level: any
+  ttl_days: 90
+  notes: Department of Basic Education (South Africa) list of South African public universities with contacts; fetch-checked 7895 chars 2026-11-03
+
+- id: au-australia-awards
+  kind: page
+  url: https://australiaawards.com.au/
+  country: AU
+  topic: scholarship
+  level: any
+  ttl_days: 30
+  notes: Australia Awards - Australian Government-funded international scholarships; fetch-checked 1090 chars 2026-11-03
+
+- id: ie-qqi
+  kind: page
+  url: https://www.qqi.ie/
+  country: IE
+  topic: recognition
+  level: any
+  ttl_days: 90
+  notes: QQI - Quality and Qualifications Ireland statutory authority (NFQ); thin static homepage (372 chars) accepted as entry-point; fetch-checked 2026-11-03

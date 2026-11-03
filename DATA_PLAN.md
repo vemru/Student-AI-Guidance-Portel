@@ -67,6 +67,7 @@ The agent must not assume an API exists or write its fields from memory.
   notes: <why this source is trusted>
 ```
 Start with ~10 sources, grow to ~60 across at least 5 countries and several fields.
+(Achieved 2026-11-03: 60 entries, 15 countries/regions, 11 topics, 55 rich fetches, 294 chunks indexed — see STATUS.md.)
 
 ## 4. Vectorization pipeline (`python ingest.py`, run by hand)
 

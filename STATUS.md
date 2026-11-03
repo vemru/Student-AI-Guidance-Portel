@@ -4,27 +4,27 @@
 **Last updated:** 2026-11-03
 
 ## Works now
-- Fresh-clone flow verified from the README alone: venv + pip + .env + `ingest.py` (10/10 hash-skip, 43 chunks) + `uvicorn` boot → `/health` ok
-- README rewritten: how-it-works, ingest/eval instructions, folder map, hard limits
-- `docs/REPORT_OUTLINE.md`: 8 sections incl. future scope (PRD §7 + Oct 2026–Mar 2027 Reddit API timeline) and literature topics (references = human's to add)
-- Evals recorded today: retrieval ablation 10/10 in all 4 cells · dev answers 10/10 with 32 citations, 0 errors (docs/answer_eval_dev.md)
-- Phase 5 runner committed earlier: `e4e1c75` "add no-live flag and live-search ablation cells to eval runner"
+- Sources: 60 official entries in `config/sources.yaml` — 55 rich (≥1,000 chars at ingest-parity fetch), 0 SSL/403 failures, 15 country tags (incl. `global`), 11 topics; 8 broken/JS pages swapped, 17 added, 3 thin URLs upgraded (all fetch-verified 2026-11-03)
+- Index rebuilt: **294 chunks (7.6 MB)** · full ingest 0 failures (52 indexed, 8 hash-skips) · old-URL orphan probe: 0 stray chunks
+- Providers verified live (200 OK): primary `openai/gpt-oss-120b` (Groq) + fallback `models/gemini-3.5-flash-lite` (Gemini OpenAI-compat)
+- Held-out eval completed and graded: 20/20 answered (served by the `openrouter/free` router; mid-run 429s resolved on re-run) — mean 10.65/12 ≈ 88.8%, pass 18/20 = 90% (`eval/scoring_sheet.md`)
+- Earlier today: retrieval ablation 10/10 in all 4 cells · dev answers 10/10 with 32 citations, 0 errors (docs/answer_eval_dev.md)
 
 ## Size check
 - `app/` LOC: 657 / 700 · `ingest.py` 168 / 250 · `eval/run_eval.py` 212
-- Index chunks: 43 / 5000 · Deps unchanged
+- Index chunks: **294 / 5000** (7.6 MB) · Deps unchanged
 
-## Blocker (environmental)
-- Held-out run stopped at 9/20 answers: LLM provider daily free quota exhausted (`429 free-models-per-day`), recorded per-question in docs/answer_eval_held_out.md. Re-run `.venv/bin/python eval/run_eval.py answers --split held_out` when the quota resets.
+## Notes
+- The fresh-clone dry-run earlier verified the README flow against the then-10-source build (43 chunks); the index has since grown to 294 — re-derive before the demo recording.
 
 ## Before final submission (HUMAN checklist)
-- [ ] Re-run held-out eval after quota reset; grade dev + held-out in eval/scoring_sheet.md; copy totals into docs/EVAL_RESULTS.md (agent writes none of it)
-- [ ] Grow sources.yaml → ~60 sources (5+ countries/fields, 2–4 APIs), `ingest.py --check` each, re-ingest, then re-run `eval/run_eval.py retrieval` and grow retrieval_questions.json to 20
+- [ ] Copy graded totals into `docs/EVAL_RESULTS.md` (agent writes none of it)
+- [ ] Re-run `.venv/bin/python eval/run_eval.py retrieval` against the 294-chunk index; grow `eval/retrieval_questions.json` to 20 if numbers dip
 - [ ] Grade PRD §9 boxes; run the PRD §8 demo live for the recording
 - [ ] Optional: 2 UI screenshots into README (TASKS Phase 7 suggestion)
 - [ ] Re-check Reddit's current terms before the viva (DATA_PLAN §2 note)
-- [ ] Review + commit the uncommitted files (README/outline/status/eval artifacts/questions.json)
+- [ ] Review + commit uncommitted files (`config/sources.yaml`, `STATUS.md`, `DATA_PLAN.md`, `docs/REPORT_OUTLINE.md`)
 - [ ] Decide what tests/notes stay for submission (CODE_STYLE §7)
 
 ## Parked ideas (NOT building)
-- Phase 6 items (keyword boost, write-through) only if new eval numbers show a need
+- Phase 6 items (keyword boost, write-through) only if new retrieval numbers on the 294-chunk index show a need

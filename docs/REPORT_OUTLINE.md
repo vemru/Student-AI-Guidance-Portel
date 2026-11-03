@@ -52,7 +52,7 @@ Topics to find sources for and cite properly — no invented references:
   chunk (source_url, fetched_at, embed_model, etc.), so every chunk traces to
   its source.
 - TTL by topic and the rule that a changed embedding means a full re-ingest.
-- Budget: ≤5,000 chunks for v1.
+- Budget: ≤5,000 chunks for v1 (current: 294 chunks, 7.6 MB).
 
 ## 5. Evaluation
 
@@ -65,8 +65,10 @@ Topics to find sources for and cite properly — no invented references:
 - Targets from PRD §9 (≥90% no invented facts, ≥90% of facts cited, ≥5
   levels/fields, ≥5 countries, ≥2 languages) and what changed after each fix
   round.
-- State of play: the eval runner and the 30-question set are in place; the
-  reported table waits for the human-graded numbers.
+- State of play: graded. Held-out run (20 questions, served by the `openrouter/free`
+  router): mean 10.65/12 ≈ 88.8%, pass rate 18/20 = 90%; dev answers 10/10. The
+  calibrated table lives in `eval/scoring_sheet.md`; totals are to be copied into
+  `docs/EVAL_RESULTS.md`.
 
 - **Evaluation methodology & error analysis (held-out run of 2026-11-03; viva-ready):**
   - Setup: 10 dev + 20 held-out questions answered live (Serper search on, ≤3 queries,
@@ -76,9 +78,12 @@ Topics to find sources for and cite properly — no invented references:
     `docs/answer_eval_held_out*.md`). That per-request routing explains cross-question
     style variance, most visibly q30, where an English pilot-training question was
     answered in Hindi (Language score 0 in `eval/scoring_sheet.md`).
-  - Fallback note: the provider fallback in `app/llm.py` (one retry on 402/429/5xx,
-    timeouts, connection errors, empty choices) was implemented but not configured for
-    the run, so every completion came from the primary router.
+  - Fallback note: during the graded run the provider fallback in `app/llm.py`
+    (one retry on 402/429/5xx, timeouts, connection errors, empty choices) was not
+    configured, so every completion came from the primary `openrouter/free` router.
+    It is now configured — primary `openai/gpt-oss-120b` (Groq), fallback
+    `models/gemini-3.5-flash-lite` (Gemini OpenAI-compat) — and both endpoints were
+    verified live (200 OK) on 2026-11-03.
   - Failure mode 1 — dangling [n] citations (10/20 held-out rows): the answer model
     emits bracket markers while writing from intermediate search results, but the
     rendered `Sources:` list is the final filtered retrieval set (country filter,
@@ -111,10 +116,12 @@ Topics to find sources for and cite properly — no invented references:
 
 ## 6. Limitations
 
-- Curated index expanded to 43 verified official sources (2026-11-03; was 10) across
-  13 countries/regions, still short of the ~60 target; live search fills the gaps
-  but is provider-dependent. New entries carry their verification date in `notes`;
-  run `python ingest.py --check` before the next ingest to catch pages that block bots.
+- Curated index: 60 verified official sources (2026-11-03) across 15 countries/regions
+  and 11 topics — 55 rich at ingest-parity fetch, zero SSL/403 failures; 294 chunks
+  indexed (7.6 MB), full ingest 0 failures. Live search still fills gap topics and
+  countries, but is provider-dependent. New entries carry their verification date in
+  `notes`; run `python ingest.py --check` before the next ingest to catch pages that
+  block bots.
 - Two LLM calls plus search put latency at roughly 15–100 s per answer.
 - Free-tier LLM quotas can interrupt long eval runs (observed mid-eval 429s;
   see `docs/answer_eval_held_out.md`).
