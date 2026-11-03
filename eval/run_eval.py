@@ -2,6 +2,7 @@
 
     python eval/run_eval.py retrieval [--no-live]              # hit@6 ablation cells
     python eval/run_eval.py answers --split dev [--no-live]    # > docs/answer_eval_dev.md
+    python eval/run_eval.py answers --split held_out --only q1,q2 --stop-on-error
 
 Prints the numbers recorded in docs/EVAL_RESULTS.md. AGENTS.md 4b applies to the files, not the runner.
 """
@@ -34,6 +35,35 @@ def load_questions(path: str) -> list:
 
 def pick_split(questions: list, split: str) -> list:
     return [q for q in questions if q.get("split", "dev") == split]
+
+
+def select_only(questions: list, only: str) -> tuple:
+    """Return (questions whose id is in the --only csv, ids that matched nothing)."""
+    wanted = [x.strip() for x in only.split(",") if x.strip()]
+    known = {q.get("id") for q in questions}
+    return ([q for q in questions if q.get("id") in wanted],
+            [x for x in wanted if x not in known])
+
+
+def _note_not_run(questions: list, i: int) -> None:
+    waiting = [q["id"] for q in questions[i + 1:]]
+    print(f"Stopped by --stop-on-error. Not run: {', '.join(waiting) or 'none'}")
+
+
+def _wrap_counts(counts: dict) -> tuple:
+    """Send llm.plan/llm.ask through counting wrappers; returns the originals."""
+    plan, ask = llm.plan, llm.ask
+
+    def counted_plan(*a, **k):
+        counts["planner"] += 1
+        return plan(*a, **k)
+
+    def counted_ask(*a, **k):
+        counts["answer"] += 1
+        return ask(*a, **k)
+
+    llm.plan, llm.ask = counted_plan, counted_ask
+    return plan, ask
 
 
 def live_context_urls(chunks: list, q_text: str) -> list:
@@ -93,7 +123,8 @@ def run_retrieval(questions: list, with_live: bool = True) -> dict:
     }}
 
 
-def run_answers(questions: list, split: str, out_path: str, with_live: bool = True) -> None:
+def run_answers(questions: list, split: str, out_path: str, with_live: bool = True,
+                stop_on_error: bool = False) -> None:
     from fastapi.testclient import TestClient
     from app.main import app
 
@@ -101,9 +132,11 @@ def run_answers(questions: list, split: str, out_path: str, with_live: bool = Tr
     original = search.web_search
     if not with_live:
         search.web_search = lambda *a, **k: []
+    counts = {"planner": 0, "answer": 0}
+    original_plan, original_ask = _wrap_counts(counts)
     try:
         rows = []
-        for q in questions:
+        for i, q in enumerate(questions):
             body = {"messages": [{"role": "user", "content": q["question"]}]}
             if q.get("profile"):
                 body["profile"] = q["profile"]
@@ -117,19 +150,27 @@ def run_answers(questions: list, split: str, out_path: str, with_live: bool = Tr
             except Exception as exc:
                 rows.append((q, None, None, f"request failed: {exc}", []))
                 print(f"[{q['id']}] ERROR request failed")
+                if stop_on_error:
+                    _note_not_run(questions, i)
+                    break
                 continue
             latency = time.monotonic() - t0
             if resp.status_code != 200:
                 detail = data.get("detail", "unknown error")
                 rows.append((q, None, latency, f"HTTP {resp.status_code}: {detail}", []))
                 print(f"[{q['id']}] ERROR HTTP {resp.status_code}")
+                if stop_on_error:
+                    _note_not_run(questions, i)
+                    break
             else:
                 rows.append((q, data.get("answer", ""), latency, None, data.get("sources", [])))
                 print(f"[{q['id']}] {latency:.1f}s, {len(rows[-1][4])} source(s)")
         write_report(rows, split, out_path, with_live)
     finally:
         search.web_search = original
+        llm.plan, llm.ask = original_plan, original_ask
     print(f"\nReport written to {out_path} — grade it against eval/scoring_sheet.md")
+    print(f"LLM calls: planner={counts['planner']} answer={counts['answer']}")
 
 
 def write_report(rows: list, split: str, out_path: str, with_live: bool) -> None:
@@ -172,6 +213,10 @@ def main() -> None:
     parser.add_argument("--split", choices=["dev", "held_out"], default="dev")
     parser.add_argument("--out", default=None)
     parser.add_argument("--no-live", action="store_true", help="index-only runs; no search API calls")
+    parser.add_argument("--only", default=None,
+                        help="answers: comma-separated question ids to run")
+    parser.add_argument("--stop-on-error", action="store_true",
+                        help="answers: stop the run at the first failed question")
     args = parser.parse_args()
     with_live = not args.no_live
 
@@ -180,7 +225,12 @@ def main() -> None:
             os.makedirs("docs", exist_ok=True)
             args.out = f"docs/answer_eval_{args.split}.md"
         picked = pick_split(load_questions(QUESTIONS_FILE), args.split)
-        run_answers(picked, args.split, args.out, with_live=with_live)
+        if args.only:
+            picked, unknown = select_only(picked, args.only)
+            if unknown:
+                parser.error(f"unknown question id for split {args.split}: {', '.join(unknown)}")
+        run_answers(picked, args.split, args.out, with_live=with_live,
+                    stop_on_error=args.stop_on_error)
         return
 
     result = run_retrieval(load_questions(RETRIEVAL_FILE), with_live=with_live)

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "q1",
+    "question": "Where can I find employment projections and the occupational outlook handbook in the US?",
+    "country": "US",
+    "expected_urls": ["https://www.bls.gov/ooh/"]
+  },
+  {
+    "id": "q2",
+    "question": "How do I explore occupational skills, abilities, and career pathways across industries?",
+    "country": "global",
+    "expected_urls": ["https://www.onetonline.org/find/descriptor/browse/1.A/"]
+  },
+  {
+    "id": "q3",
+    "question": "How do I apply for government scholarships for school and college students in India?",
+    "country": "IN",
+    "expected_urls": ["https://scholarships.gov.in/All-Scholarships"]
+  },
+  {
+    "id": "q4",
+    "question": "Where can I find the Samarth higher education admission and university information in India?",
+    "country": "IN",
+    "expected_urls": ["https://samarth.edu.in/"]
+  },
+  {
+    "id": "q5",
+    "question": "How do I apply for undergraduate degree programs at universities in the UK through UCAS?",
+    "country": "GB",
+    "expected_urls": ["https://www.ucas.com/undergraduate/applying-to-university"]
+  },
+  {
+    "id": "q6",
+    "question": "Where can I explore UK job profiles, careers advice, and skills requirements?",
+    "country": "GB",
+    "expected_urls": ["https://nationalcareers.service.gov.uk/explore-careers"]
+  },
+  {
+    "id": "q7",
+    "question": "How can I search for degree programmes and higher education opportunities in Germany on DAAD?",
+    "country": "DE",
+    "expected_urls": ["https://www.daad.de/en/studying-in-germany/universities/all-degree-programmes/"]
+  },
+  {
+    "id": "q8",
+    "question": "Where can international students find study programs and college options in Canada?",
+    "country": "CA",
+    "expected_urls": ["https://www.educanada.ca/programs-programmes/index.aspx?lang=eng"]
+  },
+  {
+    "id": "q9",
+    "question": "Where can I check Canadian job bank labor market trends and regional employment outlooks?",
+    "country": "CA",
+    "expected_urls": ["https://www.jobbank.gc.ca/trend-analysis"]
+  },
+  {
+    "id": "q10",
+    "question": "What is the UNESCO international standard classification of education levels and fields of study?",
+    "country": "global",
+    "expected_urls": ["https://uis.unesco.org/en/topic/international-standard-classification-education-isced"]
+  }
+]
