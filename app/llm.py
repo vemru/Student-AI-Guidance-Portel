@@ -45,10 +45,7 @@ def _complete(client: OpenAI, model_name: str, payload: list, temperature: float
 
 
 def _is_provider_failure(exc: BaseException) -> bool:
-    """HTTP 402/429/5xx, timeouts, connection errors, empty-choice refusals.
-
-    Other 4xx (400/401/403/404) are configuration errors and must surface.
-    """
+    # 402/429/5xx, timeouts, connection errors, refusals -> True; other 4xx -> False
     if isinstance(exc, APIConnectionError):
         return True
     code = getattr(exc, "status_code", None)
@@ -86,6 +83,12 @@ def clean_json_str(raw: str) -> str:
     return match.group(0) if match else cleaned
 
 
+def _fallback_plan(fallback_query: str) -> dict:
+    q = fallback_query.strip()
+    return {"profile_update": {}, "topic": "general", "needs_fresh": True,
+            "queries": [q] if q else []}
+
+
 def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
     try:
         data = json.loads(clean_json_str(raw))
@@ -104,13 +107,7 @@ def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
             }
     except Exception:
         pass
-
-    return {
-        "profile_update": {},
-        "topic": "general",
-        "needs_fresh": True,
-        "queries": [fallback_query.strip()] if fallback_query.strip() else [],
-    }
+    return _fallback_plan(fallback_query)
 
 
 def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict:
@@ -121,10 +118,7 @@ def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict
 
     prompt_messages = [
         {"role": "system", "content": system_prompt},
-        {
-            "role": "user",
-            "content": f"Current profile: {json.dumps(p)}\nRecent conversation:\n{json.dumps(messages[-4:])}",
-        },
+        {"role": "user", "content": f"Current profile: {json.dumps(p)}\nRecent conversation:\n{json.dumps(messages[-4:])}"},
     ]
 
     raw = ""

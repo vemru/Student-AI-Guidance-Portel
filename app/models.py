@@ -3,18 +3,18 @@ from pydantic import BaseModel, Field
 
 
 class Profile(BaseModel):
-    country: Optional[str] = None
-    level: Optional[str] = None
-    field: Optional[str] = None
-    marks: Optional[str] = None
-    budget: Optional[str] = None
-    goal: Optional[str] = None
+    country: Optional[str] = None; level: Optional[str] = None; field: Optional[str] = None
+    marks: Optional[str] = None; budget: Optional[str] = None; goal: Optional[str] = None
     language: Optional[str] = None
 
 
 class ChatMessage(BaseModel):
     role: str
-    content: str = Field(..., max_length=2000)
+    content: str
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.role == "user" and len(self.content) > 2000:
+            raise ValueError("User message exceeds 2000 characters")
 
 
 class ChatRequest(BaseModel):
@@ -32,16 +32,9 @@ class Source(BaseModel):
 
 
 class Chunk(BaseModel):
-    id: str
-    source_url: str
-    title: str
-    text: str
-    source_type: str = "official"
-    country: str = "global"
-    topic: str = "general"
-    level: str = "any"
-    fetched_at: int
-    embed_model: str
+    id: str; source_url: str; title: str; text: str
+    source_type: str = "official"; country: str = "global"; topic: str = "general"
+    level: str = "any"; fetched_at: int; embed_model: str
 
 
 class ChatResponse(BaseModel):

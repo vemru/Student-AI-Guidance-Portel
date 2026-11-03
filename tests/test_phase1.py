@@ -106,7 +106,14 @@ def test_ask_raises_upstream_error_when_choices_missing():
     )
     fake_client = types.SimpleNamespace(chat=types.SimpleNamespace(
         completions=types.SimpleNamespace(create=lambda **k: fake)))
-    with patch.object(llm, "get_llm_client", return_value=fake_client):
+
+    def _fallback_boom(**k):
+        raise RuntimeError("fallback down")
+
+    fb_client = types.SimpleNamespace(chat=types.SimpleNamespace(
+        completions=types.SimpleNamespace(create=_fallback_boom)))
+    with patch.object(llm, "get_llm_client", return_value=fake_client), \
+            patch.object(llm, "get_fallback_client", return_value=fb_client):
         with pytest.raises(RuntimeError) as exc:
             llm.ask([{"role": "user", "content": "hi"}])
     assert "free-models-per-day" in str(exc.value)

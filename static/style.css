@@ -286,6 +286,96 @@ body {
   background: #e1e4e8;
 }
 
+/* Markdown inside bot bubbles */
+.md-body {
+  white-space: normal;
+}
+
+.md-body p {
+  margin: 0 0 8px;
+}
+
+.md-body p:last-child {
+  margin-bottom: 0;
+}
+
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  margin: 10px 0 6px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.md-body h3 {
+  font-size: 1.02rem;
+}
+
+.md-body h4 {
+  font-size: 0.98rem;
+}
+
+.md-body h5,
+.md-body h6 {
+  font-size: 0.95rem;
+}
+
+.md-body ul,
+.md-body ol {
+  margin: 4px 0 10px 18px;
+}
+
+.md-body li {
+  margin-bottom: 4px;
+}
+
+.md-body strong {
+  font-weight: 600;
+}
+
+.md-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  background: #eaeef2;
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+
+.md-body hr {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 12px 0;
+}
+
+.md-table-wrap {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.md-body table {
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  min-width: 60%;
+}
+
+.md-body th,
+.md-body td {
+  border: 1px solid var(--border-color);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-body th {
+  background: #eaeef2;
+  font-weight: 600;
+}
+
+.md-body tr:nth-child(even) td {
+  background: rgba(228, 237, 245, 0.45);
+}
+
 @media (max-width: 768px) {
   .app-container {
     flex-direction: column;

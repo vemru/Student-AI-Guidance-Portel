@@ -2,13 +2,7 @@ import time
 import app.llm as llm
 import app.store as store
 
-SOURCE_PRIORITIES = {
-    "library": 1.0,
-    "official": 0.9,
-    "api": 0.8,
-    "other": 0.5,
-}
-
+SOURCE_PRIORITIES = {"library": 1.0, "official": 0.9, "api": 0.8, "other": 0.5}
 DYNAMIC_TOPICS = {"job_outlook", "scholarship", "finance", "admission"}
 DYNAMIC_KEYWORDS = ["fees", "fee", "cutoff", "cutoffs", "deadline", "deadlines", "salary", "hiring", "layoff"]
 
@@ -88,13 +82,9 @@ def retrieve(
     has_dynamic_keyword = any(kw in q_lower for kw in DYNAMIC_KEYWORDS)
     is_dynamic_topic = topic in DYNAMIC_TOPICS if topic else False
 
-    needs_live = False
-    if planner_needs_fresh or is_dynamic_topic or has_dynamic_keyword:
-        needs_live = True
-    elif len(selected) < 2:
-        needs_live = True
-    elif selected and selected[0].get("similarity", 0.0) < 0.40:
-        needs_live = True
+    needs_live = (planner_needs_fresh or is_dynamic_topic or has_dynamic_keyword
+                  or len(selected) < 2
+                  or (selected and selected[0].get("similarity", 0.0) < 0.40))
 
     return selected, needs_live
 
@@ -114,14 +104,8 @@ def build_numbered_context(chunks: list[dict], live_results: list[dict] | None =
         title = item.get("title", "Web Source")[:200]
         snippet = item.get("snippet", "")[:400]
 
-        sources.append({
-            "id": f"s{idx}",
-            "title": title,
-            "url": url,
-            "snippet": snippet,
-            "date": date_str,
-            "label": label,
-        })
+        sources.append({"id": f"s{idx}", "title": title, "url": url,
+                        "snippet": snippet, "date": date_str, "label": label})
         lines.append(f"[{idx}] {title} ({label}, published {date_str}, {url}):\n{snippet}\n")
         if len(sources) >= max_sources:
             return "\n".join(lines), sources
@@ -135,19 +119,11 @@ def build_numbered_context(chunks: list[dict], live_results: list[dict] | None =
         idx = len(sources) + 1
         title = meta.get("title", "Official Source")[:200]
         stype = SOURCE_LABELS.get(meta.get("source_type", "official"), "OTHER")
-        date_str = "Recent"
         fetched_at = meta.get("fetched_at")
-        if fetched_at:
-            date_str = time.strftime("%Y-%m-%d", time.gmtime(fetched_at))
+        date_str = time.strftime("%Y-%m-%d", time.gmtime(fetched_at)) if fetched_at else "Recent"
 
-        sources.append({
-            "id": f"s{idx}",
-            "title": title,
-            "url": url,
-            "snippet": c.get("text", "")[:250],
-            "date": date_str,
-            "label": stype,
-        })
+        sources.append({"id": f"s{idx}", "title": title, "url": url,
+                        "snippet": c.get("text", "")[:250], "date": date_str, "label": stype})
         lines.append(f"[{idx}] {title} ({stype}, checked {date_str}, {url}):\n{c.get('text', '')}\n")
         if len(sources) >= max_sources:
             break

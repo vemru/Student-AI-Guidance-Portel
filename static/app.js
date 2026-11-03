@@ -1,5 +1,6 @@
 // Student AI Guidance Portal - Frontend Logic
-// Strict adherence to textContent only (no innerHTML) for XSS safety
+// Safety model: user input renders via textContent; bot answers pass through
+// renderMarkdown, which escapes raw HTML first so only tags we generate survive.
 
 const messagesEl = document.getElementById("chat-messages");
 const chatForm = document.getElementById("chat-form");
@@ -42,6 +43,106 @@ function updateProfileUI(update) {
   if (update.language !== undefined && update.language !== null) pLanguage.value = update.language;
 }
 
+// ---- Safe markdown (escape-first) — headings, bold/italic, lists, tables, <br>
+
+function escapeMd(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderInline(md) {
+  let s = md;
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  return s;
+}
+
+function mdCells(line) {
+  return line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+}
+
+function isMdTableSep(line) {
+  const cells = mdCells(line);
+  return cells.some((c) => /-/.test(c)) && cells.every((c) => c === "" || /^:?-+:?$/.test(c));
+}
+
+function renderMarkdown(text) {
+  const src = escapeMd(String(text || ""));
+  const lines = src.split("\n");
+  const out = [];
+  let i = 0;
+
+  const cleanCell = (c) => renderInline(c.replace(/&lt;br\s*\/?&gt;/gi, "<br>"));
+  const para = (ls) => "<p>" + ls.map((l) => renderInline(l.replace(/&lt;br\s*\/?&gt;/gi, "<br>"))).join("<br>") + "</p>";
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if (/^\s*---+\s*$/.test(line)) {
+      out.push("<hr>");
+      i++;
+      continue;
+    }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      const lvl = Math.min(h[1].length + 2, 6); // demote: bubble headings start at h3
+      out.push("<h" + lvl + ">" + renderInline(h[2]) + "</h" + lvl + ">");
+      i++;
+      continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && isMdTableSep(lines[i + 1])) {
+      const head = mdCells(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(mdCells(lines[i]));
+        i++;
+      }
+      const ths = head.map((c) => "<th>" + cleanCell(c) + "</th>").join("");
+      const trs = rows
+        .map((r) => "<tr>" + r.map((c) => "<td>" + cleanCell(c) + "</td>").join("") + "</tr>")
+        .join("");
+      out.push('<div class="md-table-wrap"><table><thead><tr>' + ths + "</tr></thead><tbody>" + trs + "</tbody></table></div>");
+      continue;
+    }
+    const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (bullet || ordered) {
+      const tag = bullet ? "ul" : "ol";
+      const re = bullet ? /^\s*[-*•]\s+(.*)$/ : /^\s*\d+[.)]\s+(.*)$/;
+      const items = [];
+      while (i < lines.length) {
+        const m = lines[i].match(re);
+        if (!m) break;
+        items.push("<li>" + renderInline(m[1].replace(/&lt;br\s*\/?&gt;/gi, "<br>")) + "</li>");
+        i++;
+      }
+      out.push("<" + tag + ">" + items.join("") + "</" + tag + ">");
+      continue;
+    }
+    const buf = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*---+\s*$/.test(lines[i]) &&
+      !/^#{1,6}\s/.test(lines[i]) &&
+      !/^\s*[-*•]\s/.test(lines[i]) &&
+      !/^\s*\d+[.)]\s/.test(lines[i]) &&
+      !(lines[i].includes("|") && lines[i + 1] && isMdTableSep(lines[i + 1]))
+    ) {
+      buf.push(lines[i]);
+      i++;
+    }
+    out.push(para(buf));
+  }
+  return out.join("\n");
+}
+
+// ---- end markdown ----
+
 function appendMessage(role, text, sources) {
   const msgDiv = document.createElement("div");
   msgDiv.className = `message ${role}-message`;
@@ -49,9 +150,16 @@ function appendMessage(role, text, sources) {
   const bubbleDiv = document.createElement("div");
   bubbleDiv.className = "msg-bubble";
 
-  const p = document.createElement("p");
-  p.textContent = text;
-  bubbleDiv.appendChild(p);
+  if (role === "bot") {
+    const body = document.createElement("div");
+    body.className = "md-body";
+    body.innerHTML = renderMarkdown(text); // escape-first, generated tags only
+    bubbleDiv.appendChild(body);
+  } else {
+    const p = document.createElement("p");
+    p.textContent = text;
+    bubbleDiv.appendChild(p);
+  }
 
   if (sources && sources.length > 0) {
     const sourcesDiv = document.createElement("div");
@@ -140,7 +248,8 @@ async function sendMessage(e) {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || "Server communication error");
+      const msg = typeof err.detail === "string" ? err.detail : (err.detail ? JSON.stringify(err.detail) : "Server communication error");
+      throw new Error(msg);
     }
 
     const data = await res.json();

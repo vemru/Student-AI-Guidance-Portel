@@ -55,25 +55,17 @@ def query_chunks(query_embedding: list[float], n_results: int = 20, where: dict 
         kwargs["where"] = where
 
     res = coll.query(**kwargs)
-    out = []
     if not res or not res["ids"] or not res["ids"][0]:
-        return out
+        return []
 
     ids = res["ids"][0]
     docs = res["documents"][0]
     metas = res["metadatas"][0]
     dists = res["distances"][0]
 
-    for i in range(len(ids)):
-        dist = dists[i]
-        sim = max(0.0, min(1.0, 1.0 - dist))
-        out.append({
-            "id": ids[i],
-            "text": docs[i],
-            "metadata": metas[i],
-            "similarity": sim,
-        })
-    return out
+    return [{"id": ids[i], "text": docs[i], "metadata": metas[i],
+             "similarity": max(0.0, min(1.0, 1.0 - dists[i]))}
+            for i in range(len(ids))]
 
 
 def count_chunks() -> int:

@@ -11,7 +11,7 @@ COMMUNITY_PATTERNS = [
 
 OFFICIAL_PATTERNS = [
     r"\.gov(\.[a-z]{2})?$", r"\.gob\.[a-z]{2}$", r"\.go\.[a-z]{2}$",
-    r"\.nic\.in$", r"\.edu(\.[a-z]{2})?$", r"\.ac\.[a-z]{2}$",
+    r"\.nic\.in$", r"\.ac\.in$", r"\.ac\.[a-z]{2}$", r"\.gc\.ca$",
 ]
 
 OFFICIAL_ALLOWLIST = [
@@ -20,6 +20,20 @@ OFFICIAL_ALLOWLIST = [
     "scholarships.gov.in", "samarth.edu.in", "aicte-india.org", "ugc.ac.in",
     "worldbank.org", "oecd.org", "europa.eu",
 ]
+_YAML_DOMAINS: set[str] | None = None
+
+
+def _get_yaml_domains() -> set[str]:
+    global _YAML_DOMAINS
+    if _YAML_DOMAINS is None:
+        try:
+            import yaml
+            with open("config/sources.yaml", encoding="utf-8") as f:
+                _YAML_DOMAINS = {re.sub(r"^www\.", "", urlparse(d["url"]).netloc.lower())
+                                 for d in (yaml.safe_load(f) or []) if isinstance(d, dict) and d.get("url")}
+        except Exception:
+            _YAML_DOMAINS = set()
+    return _YAML_DOMAINS
 
 
 def get_domain(url: str) -> str:
@@ -39,7 +53,7 @@ def label_source(url: str) -> str:
     domain = get_domain(url)
     if not domain:
         return "OTHER"
-    if any(domain == a or domain.endswith("." + a) for a in OFFICIAL_ALLOWLIST):
+    if domain in _get_yaml_domains() or any(domain == a or domain.endswith("." + a) for a in OFFICIAL_ALLOWLIST):
         return "OFFICIAL"
     if any(re.search(pat, domain) for pat in OFFICIAL_PATTERNS):
         return "OFFICIAL"
