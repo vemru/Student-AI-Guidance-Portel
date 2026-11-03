@@ -86,6 +86,14 @@ grade those answers in `eval/scoring_sheet.md` and record numbers in
 - `docs/` — report outline and evaluation results
 - `tests/` — developer checks that mock the LLM and search
 
+## Screenshots
+
+### Guidance & Lateral Entry with Cited Sources
+![Guidance with Cited Sources](docs/screenshots/ui-chat-sources.png)
+
+### Multilingual Support (Hindi Scholarship Guidance)
+![Multilingual Support](docs/screenshots/ui-hindi-reply.png)
+
 ## Hard limits (on purpose)
 
 - Index capped at 5,000 chunks; one local ChromaDB folder; no other database.
