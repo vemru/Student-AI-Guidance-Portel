@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student AI Guidance Portal</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <h1>Student AI Guidance Portal</h1>
+      <span class="subhead">Personalised education and career guidance with cited sources</span>
+    </div>
+  </header>
+
+  <main class="app-container">
+    <section class="chat-section">
+      <div id="chat-messages" class="messages-container" aria-live="polite">
+        <div class="message bot-message">
+          <div class="msg-bubble">
+            <p>Welcome! I can help you explore courses, colleges, admissions, scholarships, and career paths across any level and country. What would you like to discuss today?</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="chat-status" class="chat-status" style="display: none;"></div>
+
+      <form id="chat-form" class="chat-input-bar">
+        <textarea id="chat-input" placeholder="Ask about courses, degrees, eligibility, scholarships, job outlook..." rows="2" maxlength="2000" required></textarea>
+        <button type="submit" id="send-btn">Send</button>
+      </form>
+    </section>
+
+    <aside class="profile-sidebar">
+      <div class="sidebar-header">
+        <h2>Student Profile</h2>
+        <p class="sidebar-tip">Updates automatically from chat, or edit below.</p>
+      </div>
+
+      <form id="profile-form" class="profile-fields">
+        <label>
+          <span>Country / Region</span>
+          <input type="text" id="p-country" placeholder="e.g. India, Germany, Canada">
+        </label>
+        <label>
+          <span>Current Level</span>
+          <input type="text" id="p-level" placeholder="e.g. 10th, 12th, diploma, UG, PG">
+        </label>
+        <label>
+          <span>Field / Stream</span>
+          <input type="text" id="p-field" placeholder="e.g. Science, Nursing, BCom, CSE">
+        </label>
+        <label>
+          <span>Marks / Grade</span>
+          <input type="text" id="p-marks" placeholder="e.g. 85%, 3.5 GPA">
+        </label>
+        <label>
+          <span>Budget / Cost</span>
+          <input type="text" id="p-budget" placeholder="e.g. Under ₹1L/yr, low tuition">
+        </label>
+        <label>
+          <span>Goal / Interest</span>
+          <input type="text" id="p-goal" placeholder="e.g. job, study abroad, diploma">
+        </label>
+        <label>
+          <span>Preferred Language</span>
+          <input type="text" id="p-language" placeholder="e.g. English, Hindi, German">
+        </label>
+        <div class="profile-actions">
+          <button type="button" id="save-profile-btn" class="secondary-btn">Save Profile</button>
+          <button type="button" id="clear-profile-btn" class="secondary-btn">Reset</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

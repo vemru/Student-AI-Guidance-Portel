@@ -1,0 +1,402 @@
+# config/sources.yaml
+# Human-maintained source list. The agent must not invent URLs or fields.
+
+- id: bls-ooh-global
+  kind: page
+  url: https://www.bls.gov/ooh/
+  country: US
+  topic: job_outlook
+  level: any
+  ttl_days: 60
+  notes: US Bureau of Labor Statistics Occupational Outlook Handbook covering hundreds of professions
+
+- id: onet-online
+  kind: page
+  url: https://www.onetonline.org/find/descriptor/browse/1.A/
+  country: global
+  topic: career
+  level: any
+  ttl_days: 90
+  notes: O*NET database of occupational skills, abilities, and career pathways across all fields
+
+- id: india-nsp-scholarships
+  kind: page
+  url: https://scholarships.gov.in/All-Scholarships
+  country: IN
+  topic: scholarship
+  level: any
+  ttl_days: 30
+  notes: National Scholarship Portal (India) covering school, diploma, UG, and PG financial aid
+
+- id: india-samarth-portal
+  kind: page
+  url: https://samarth.edu.in/
+  country: IN
+  topic: admission
+  level: any
+  ttl_days: 60
+  notes: Ministry of Education (India) Samarth higher education admissions and university portal
+
+- id: uk-ucas-undergrad
+  kind: page
+  url: https://www.ucas.com/undergraduate/applying-to-university
+  country: GB
+  topic: admission
+  level: ug
+  ttl_days: 60
+  notes: UCAS official guide for applying to any undergraduate course in the UK
+
+- id: uk-national-careers
+  kind: page
+  url: https://nationalcareers.service.gov.uk/explore-careers
+  country: GB
+  topic: career
+  level: any
+  ttl_days: 60
+  notes: UK National Careers Service job profiles across arts, medicine, law, trades, and tech
+
+- id: germany-daad-programs
+  kind: page
+  url: https://www.daad.de/en/studying-in-germany/universities/all-degree-programmes/
+  country: DE
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: DAAD official guide to German higher education degrees and admission requirements
+
+- id: canada-edu-programs
+  kind: page
+  url: https://www.educanada.ca/programs-programmes/index.aspx?lang=eng
+  country: CA
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: Government of Canada official portal for international and domestic study pathways
+
+- id: canada-jobbank-trend
+  kind: page
+  url: https://www.jobbank.gc.ca/trend-analysis
+  country: CA
+  topic: job_outlook
+  level: working
+  ttl_days: 30
+  notes: Government of Canada Job Bank labor market trends and occupation outlooks
+
+- id: unesco-isced-fields
+  kind: page
+  url: https://uis.unesco.org/en/topic/international-standard-classification-education-isced
+  country: global
+  topic: general
+  level: any
+  ttl_days: 90
+  notes: UNESCO global classification of education levels and fields of study
+
+# --- Germany ---
+- id: germany-makeitin-qualified-professionals
+  kind: page
+  url: https://www.make-it-in-germany.com/en/visa-recognition/visa-types/qualified-professionals
+  country: DE
+  topic: visa
+  level: working
+  ttl_days: 60
+  notes: Federal Government "Make it in Germany" portal - work visa for qualified professionals; verified via search 2026-11-03
+
+- id: germany-uniassist-apply
+  kind: page
+  url: https://www.uni-assist.de/en/
+  country: DE
+  topic: admission
+  level: any
+  ttl_days: 60
+  notes: uni-assist central application processing for German universities; verified via search 2026-11-03
+
+- id: germany-auswaertiges-sperrkonto
+  kind: page
+  url: https://www.auswaertiges-amt.de/en/sperrkonto-388600
+  country: DE
+  topic: visa
+  level: any
+  ttl_days: 90
+  notes: Federal Foreign Office official page on blocked accounts (Sperrkonto); amount deferred to missions abroad; fetched live 2026-11-03
+
+# --- Canada ---
+- id: canada-cno-outside-canada
+  kind: page
+  url: https://www.cno.org/become-a-nurse/registration-guides/outside-canada
+  country: CA
+  topic: licensing
+  level: any
+  ttl_days: 60
+  notes: College of Nurses of Ontario registration guide for nurses educated outside Canada (NCLEX-RN, jurisprudence); fetched live 2026-11-03
+
+- id: canada-nnas
+  kind: page
+  url: https://www.nnas.ca/
+  country: CA
+  topic: licensing
+  level: any
+  ttl_days: 90
+  notes: National Nursing Assessment Service - first credential step for internationally educated nurses; verified via search 2026-11-03
+
+- id: canada-bccnm-international-rn
+  kind: page
+  url: https://www.bccnm.ca/RN/applications_registration/how_to_apply/InternationalEN/Pages/Default.aspx
+  country: CA
+  topic: licensing
+  level: any
+  ttl_days: 60
+  notes: British Columbia College of Nurses and Midwives - RN applications for internationally educated nurses; verified via search 2026-11-03
+
+- id: canada-crna-nurses-ab
+  kind: page
+  url: https://www.nurses.ab.ca/
+  country: CA
+  topic: licensing
+  level: any
+  ttl_days: 60
+  notes: College of Registered Nurses of Alberta (CRNA) - credential assessment and registration; verified via search 2026-11-03
+
+- id: ca-ircc-study-canada
+  kind: page
+  url: https://www.canada.ca/en/immigration-refugees-citizenship/services/study-canada.html
+  country: CA
+  topic: visa
+  level: any
+  ttl_days: 60
+  notes: IRCC official "Study in Canada as an international student" hub (permits, work while studying); verified via search 2026-11-03
+
+- id: ca-ncsbn-nclex
+  kind: page
+  url: https://www.ncsbn.org/
+  country: US
+  topic: licensing
+  level: any
+  ttl_days: 90
+  notes: NCSBN - NCLEX-RN exam authority; member-board directory lists every provincial/US regulator; verified via search 2026-11-03
+
+# --- Kenya ---
+- id: kenya-kuccps-placement
+  kind: page
+  url: https://kuccps.net/
+  country: KE
+  topic: admission
+  level: ug
+  ttl_days: 60
+  notes: KUCCPS state placement service - course placement and career guidance; verified via search 2026-11-03
+
+- id: kenya-cue
+  kind: page
+  url: https://www.cue.or.ke/
+  country: KE
+  topic: recognition
+  level: any
+  ttl_days: 90
+  notes: Commission for University Education - accreditation and recognition of programmes; verified via search 2026-11-03
+
+- id: kenya-nck
+  kind: page
+  url: https://nckenya.com/
+  country: KE
+  topic: licensing
+  level: any
+  ttl_days: 60
+  notes: Nursing Council of Kenya - statutory nursing regulator (indexing, exams, registration); verified via search 2026-11-03
+
+- id: kenya-helb
+  kind: page
+  url: https://www.helb.co.ke/
+  country: KE
+  topic: finance
+  level: ug
+  ttl_days: 30
+  notes: Higher Education Loans Board - loans and scholarships for Kenyan students; verified via search 2026-11-03
+
+# --- Nigeria ---
+- id: nigeria-nuc
+  kind: page
+  url: https://www.nuc.edu.ng/
+  country: NG
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: National Universities Commission - regulator of Nigerian university education; verified via search 2026-11-03
+
+- id: nigeria-nmcn
+  kind: page
+  url: https://www.nmcn.gov.ng/
+  country: NG
+  topic: licensing
+  level: any
+  ttl_days: 60
+  notes: Nursing and Midwifery Council of Nigeria - registration and licensing; verified via search 2026-11-03
+
+- id: nigeria-jamb
+  kind: page
+  url: https://www.jamb.gov.ng/
+  country: NG
+  topic: admission
+  level: ug
+  ttl_days: 60
+  notes: JAMB service website - UTME, CAPS admissions processing; verified via search 2026-11-03
+
+- id: nigeria-education-ministry
+  kind: page
+  url: https://education.gov.ng/
+  country: NG
+  topic: scholarship
+  level: any
+  ttl_days: 60
+  notes: Federal Ministry of Education - programmes, scholarships and education policies; verified via search 2026-11-03
+
+# --- India ---
+- id: india-aicte
+  kind: page
+  url: https://www.aicte.gov.in/
+  country: IN
+  topic: admission
+  level: any
+  ttl_days: 60
+  notes: AICTE - technical-education regulator (approval process handbook, institution lists); verified via search 2026-11-03
+
+- id: india-ugc
+  kind: page
+  url: https://www.ugc.gov.in/
+  country: IN
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: University Grants Commission - standards for Indian higher education; verified via search 2026-11-03
+
+# --- US ---
+- id: us-careeronestop
+  kind: page
+  url: https://www.careeronestop.org/
+  country: US
+  topic: career
+  level: any
+  ttl_days: 60
+  notes: US Department of Labor-sponsored career exploration and training tool; verified via search 2026-11-03
+
+- id: us-uscis
+  kind: page
+  url: https://www.uscis.gov/
+  country: US
+  topic: visa
+  level: any
+  ttl_days: 60
+  notes: USCIS - working and student visa categories for the United States; verified via search 2026-11-03
+
+# --- UK ---
+- id: uk-gov-student-visa
+  kind: page
+  url: https://www.gov.uk/student-visa
+  country: GB
+  topic: visa
+  level: any
+  ttl_days: 60
+  notes: GOV.UK Student visa - eligibility, costs, application; verified via search 2026-11-03
+
+# --- Australia ---
+- id: au-studyaustralia
+  kind: page
+  url: https://www.studyaustralia.gov.au/
+  country: AU
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: Official Australian Government site for international students; verified via search 2026-11-03
+
+- id: au-immigration-study-visa
+  kind: page
+  url: https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-finder/study
+  country: AU
+  topic: visa
+  level: any
+  ttl_days: 60
+  notes: Department of Home Affairs visa finder - Student visa (subclass 500); verified via search 2026-11-03
+
+- id: au-studyassist
+  kind: page
+  url: https://www.studyassist.gov.au/
+  country: AU
+  topic: finance
+  level: ug
+  ttl_days: 60
+  notes: Australian Government higher education loans and support information; verified via search 2026-11-03
+
+# --- EU ---
+- id: eu-eures-jobseekers
+  kind: page
+  url: https://eures.europa.eu/jobseekers_en
+  country: EU
+  topic: career
+  level: working
+  ttl_days: 30
+  notes: EURES European Job Mobility Portal - jobs and labour-market information; verified via search 2026-11-03
+
+- id: eu-europass
+  kind: page
+  url: https://europass.europa.eu/en
+  country: EU
+  topic: recognition
+  level: any
+  ttl_days: 90
+  notes: Europass - official EU tool for CVs and qualification transparency; verified via search 2026-11-03
+
+# --- Language tests ---
+- id: global-ielts
+  kind: page
+  url: https://ielts.org/
+  country: global
+  topic: language_test
+  level: any
+  ttl_days: 90
+  notes: Official IELTS site - test format and results; verified via search 2026-11-03
+
+- id: global-toefl
+  kind: page
+  url: https://www.ets.org/toefl.html
+  country: global
+  topic: language_test
+  level: any
+  ttl_days: 90
+  notes: ETS official TOEFL page - format, scores, preparation; verified via search 2026-11-03
+
+# --- Japan ---
+- id: japan-jasso
+  kind: page
+  url: https://www.jasso.go.jp/en/
+  country: JP
+  topic: scholarship
+  level: any
+  ttl_days: 60
+  notes: JASSO - Japan Student Services Organization, scholarships and support; verified via search 2026-11-03
+
+- id: japan-studyinjapan
+  kind: page
+  url: https://www.studyinjapan.go.jp/en/
+  country: JP
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: Official "Study in Japan" site by JASSO under MEXT; verified via search 2026-11-03
+
+# --- South Africa ---
+- id: za-saqa
+  kind: page
+  url: https://www.saqa.org.za/
+  country: ZA
+  topic: recognition
+  level: any
+  ttl_days: 90
+  notes: South African Qualifications Authority - NQF and foreign qualification evaluation; confirmed via gov.za directory 2026-11-03
+
+# --- Philippines ---
+- id: ph-ched
+  kind: page
+  url: https://ched.gov.ph/
+  country: PH
+  topic: college
+  level: any
+  ttl_days: 60
+  notes: Commission on Higher Education (Philippines) central website; verified via search 2026-11-03
