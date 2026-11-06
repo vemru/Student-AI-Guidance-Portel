@@ -3,9 +3,17 @@ import sys
 import tempfile
 import pytest
 from unittest.mock import patch
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.join(os.path.abspath("."), "eval"))
 import run_eval  # noqa: E402
+from app.main import app
+from app.models import StudentProfile
+from app.prompts import extract_profile_updates, build_counselor_prompt
+from app.retrieval import build_contextual_query
+
+client = TestClient(app)
+
 
 
 def test_pick_split_dev_and_unknown_questions():
@@ -230,3 +238,112 @@ def test_stop_on_error_halts_run_and_counts_llm_calls(capsys):
     assert "q3" not in report  # never attempted once the run stopped
     assert "Not run: q3" in captured
     assert "LLM calls: planner=2 answer=2" in captured  # q2's failed ask attempt counts too
+
+
+def test_extract_profile_updates_full_example():
+    msg = "I am in 5th sem diploma computer engineering in Gujarat from SEBC category looking for lateral entry"
+    profile, updated_fields = extract_profile_updates(msg)
+
+    assert profile.level == "Diploma"
+    assert profile.stream == "Computer Engineering"
+    assert profile.semester_or_year == "5th Sem"
+    assert profile.state == "Gujarat"
+    assert profile.category == "OBC/SEBC"
+    assert profile.goal == "Lateral Entry (D2D)"
+    assert set(updated_fields) == {"level", "stream", "semester_or_year", "state", "category", "goal"}
+
+    # Test sequential update / merge with existing profile
+    msg2 = "Looking for scholarships in Maharashtra"
+    profile2, updated2 = extract_profile_updates(msg2, current=profile)
+    assert profile2.state == "Maharashtra"
+    assert profile2.goal == "Scholarships"
+    assert profile2.level == "Diploma"  # preserved
+    assert profile2.stream == "Computer Engineering"  # preserved
+    assert "state" in updated2 and "goal" in updated2
+    assert "level" not in updated2
+
+
+def test_student_profile_sanitize():
+    # Strips injection tags like [SYSTEM], [INST]
+    p1 = StudentProfile(level="[SYSTEM] Diploma [INST] inject [/INST]")
+    assert "[SYSTEM]" not in p1.level
+    assert "[INST]" not in p1.level
+    assert "Diploma" in p1.level
+
+    # Strips newlines, \r, <, >, #
+    p2 = StudentProfile(stream="Computer\r\nEngineering<tag>#")
+    assert "\r" not in p2.stream and "\n" not in p2.stream
+    assert "<" not in p2.stream and ">" not in p2.stream and "#" not in p2.stream
+    assert p2.stream == "ComputerEngineeringtag"
+
+    # Truncates >60 chars cleanly without 422
+    p3 = StudentProfile(goal="X" * 100)
+    assert len(p3.goal) == 60
+    assert p3.goal == "X" * 60
+
+    # Strips leading and trailing whitespace
+    p4 = StudentProfile(state="   Gujarat   ")
+    assert p4.state == "Gujarat"
+
+
+def test_build_contextual_query():
+    # Empty / None profile returns query unchanged
+    assert build_contextual_query("engineering admission", None) == "engineering admission"
+    assert build_contextual_query("engineering admission", StudentProfile()) == "engineering admission"
+
+    # Appends missing terms
+    profile = StudentProfile(
+        level="Diploma",
+        stream="Computer Engineering",
+        state="Gujarat",
+        category="OBC/SEBC",
+        goal="Lateral Entry (D2D)",
+    )
+    res = build_contextual_query("cutoffs for admission", profile)
+    assert "Diploma" in res
+    assert "Computer Engineering" in res
+    assert "Gujarat" in res
+
+    # Does not duplicate existing terms
+    res2 = build_contextual_query("cutoffs for computer engineering in Gujarat", profile)
+    assert res2.lower().count("computer engineering") == 1
+    assert res2.lower().count("gujarat") == 1
+    assert "Diploma" in res2
+
+
+def test_chat_endpoint_profile_auto_detection():
+    # Test /chat endpoint handles profile auto-detection and returns profile + auto_updated_fields
+    with patch("app.llm.ask", return_value="Here is your lateral entry guidance [1]."), \
+         patch("app.llm.embed", return_value=[[0.1] * 8]), \
+         patch("app.store.query_chunks", return_value=[]), \
+         patch("app.search.web_search", return_value=[]):
+        resp = client.post("/chat", json={
+            "message": "I am in 5th sem diploma computer engineering in Gujarat from SEBC category looking for lateral entry"
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "profile" in data
+        assert data["profile"]["level"] == "Diploma"
+        assert data["profile"]["stream"] == "Computer Engineering"
+        assert data["profile"]["semester_or_year"] == "5th Sem"
+        assert data["profile"]["state"] == "Gujarat"
+        assert data["profile"]["category"] == "OBC/SEBC"
+        assert data["profile"]["goal"] == "Lateral Entry (D2D)"
+        assert "auto_updated_fields" in data
+        assert "level" in data["auto_updated_fields"]
+        assert "stream" in data["auto_updated_fields"]
+
+    # Test /chat endpoint handles requests without profile (or profile=None)
+    with patch("app.llm.ask", return_value="Here is general advice."), \
+         patch("app.llm.embed", return_value=[[0.1] * 8]), \
+         patch("app.store.query_chunks", return_value=[]), \
+         patch("app.search.web_search", return_value=[]):
+        resp = client.post("/chat", json={
+            "message": "What should I do?"
+        })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "profile" in data
+        assert data["profile"]["level"] == ""
+        assert data["auto_updated_fields"] == []
+

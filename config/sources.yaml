@@ -270,6 +270,16 @@
   ttl_days: 60
   notes: University Grants Commission - standards for Indian higher education; verified via search 2026-11-03
 
+# --- Karnataka (verified 2026-11-04) ---
+- id: in-ka-kea-ugcet2026
+  kind: page
+  url: https://cetonline.karnataka.gov.in/kea/ugcet2026
+  country: IN
+  topic: admission
+  level: ug
+  ttl_days: 30
+  notes: KEA Karnataka - UGCET/KCET 2026 static page (KCET, UGCET in text); fetch-verified 5585 chars 2026-11-04
+
 # --- US ---
 - id: us-bls-occupation-finder
   kind: page

@@ -72,7 +72,7 @@ Before final submission the human decides what stays in the submitted repo (see 
 
 ## 8. UI
 
-Plain HTML/CSS/JS. System fonts, one accent colour, simple layout, readable on a phone.
+Plain HTML/CSS/JS. Self-hosted open-licence fonts in static/fonts/ (WOFF2 only, no CDN, no external requests at runtime). Keep a system fallback stack on every font-family.
 No gradients-and-glass effects, no animation libraries, no component frameworks, no icon packs.
 
 ## 9. Tests and dev tools

@@ -4,76 +4,166 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Student AI Guidance Portal</title>
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/fraunces-500-latin.woff2">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/nunitosans-400-latin.woff2">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="app-header">
-    <div class="header-inner">
-      <h1>Student AI Guidance Portal</h1>
-      <span class="subhead">Personalised education and career guidance with cited sources</span>
-    </div>
-  </header>
+  <!-- Mobile sidebar backdrop -->
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
-  <main class="app-container">
-    <section class="chat-section">
-      <div id="chat-messages" class="messages-container" aria-live="polite">
-        <div class="message bot-message">
-          <div class="msg-bubble">
-            <p>Welcome! I can help you explore courses, colleges, admissions, scholarships, and career paths across any level and country. What would you like to discuss today?</p>
-          </div>
+  <div class="app-layout">
+    <!-- Left Sidebar (260px) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <img class="brand-mark" src="/static/img/avatar-1.webp" alt="" width="32" height="32">
+          <span class="brand-name">Student AI Guidance</span>
+        </div>
+        <button type="button" id="new-chat-btn" class="new-chat-btn">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="8" y1="2" x2="8" y2="14"></line>
+            <line x1="2" y1="8" x2="14" y2="8"></line>
+          </svg>
+          <span>New chat</span>
+        </button>
+      </div>
+
+      <div class="sidebar-recent-section">
+        <div class="sidebar-section-title">Recent</div>
+        <div id="recent-chats" class="recent-chats-list">
+          <div class="no-chats">No chats yet</div>
         </div>
       </div>
 
-      <div id="chat-status" class="chat-status" style="display: none;"></div>
-
-      <form id="chat-form" class="chat-input-bar">
-        <textarea id="chat-input" placeholder="Ask about courses, degrees, eligibility, scholarships, job outlook..." rows="2" maxlength="2000" required></textarea>
-        <button type="submit" id="send-btn">Send</button>
-      </form>
-    </section>
-
-    <aside class="profile-sidebar">
-      <div class="sidebar-header">
-        <h2>Student Profile</h2>
-        <p class="sidebar-tip">Updates automatically from chat, or edit below.</p>
+      <div class="sidebar-footer">
+        <span>Chats are saved on this device only.</span>
       </div>
-
-      <form id="profile-form" class="profile-fields">
-        <label>
-          <span>Country / Region</span>
-          <input type="text" id="p-country" placeholder="e.g. India, Germany, Canada">
-        </label>
-        <label>
-          <span>Current Level</span>
-          <input type="text" id="p-level" placeholder="e.g. 10th, 12th, diploma, UG, PG">
-        </label>
-        <label>
-          <span>Field / Stream</span>
-          <input type="text" id="p-field" placeholder="e.g. Science, Nursing, BCom, CSE">
-        </label>
-        <label>
-          <span>Marks / Grade</span>
-          <input type="text" id="p-marks" placeholder="e.g. 85%, 3.5 GPA">
-        </label>
-        <label>
-          <span>Budget / Cost</span>
-          <input type="text" id="p-budget" placeholder="e.g. Under ₹1L/yr, low tuition">
-        </label>
-        <label>
-          <span>Goal / Interest</span>
-          <input type="text" id="p-goal" placeholder="e.g. job, study abroad, diploma">
-        </label>
-        <label>
-          <span>Preferred Language</span>
-          <input type="text" id="p-language" placeholder="e.g. English, Hindi, German">
-        </label>
-        <div class="profile-actions">
-          <button type="button" id="save-profile-btn" class="secondary-btn">Save Profile</button>
-          <button type="button" id="clear-profile-btn" class="secondary-btn">Reset</button>
-        </div>
-      </form>
     </aside>
-  </main>
+
+    <!-- Main Workspace Area -->
+    <div class="main-wrapper main">
+      <!-- Slim Top Bar -->
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <button type="button" id="sidebar-toggle-btn" class="sidebar-toggle-btn" aria-label="Toggle navigation">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div id="profile-pills-bar" class="profile-pills-bar" aria-label="Active student profile">
+          <div id="profile-chips-summary" class="profile-chips-summary"></div>
+        </div>
+        <div class="top-bar-right">
+          <button type="button" id="profile-toggle-btn" class="profile-toggle-btn" aria-label="My profile">
+            <span class="profile-btn-label">
+              <svg class="pencil-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path>
+              </svg>
+              <span>My profile</span>
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Messages Container (the only scroller) -->
+      <div id="chat-messages" class="messages-container messages" aria-live="polite">
+        <!-- Empty Home State -->
+        <div id="empty-state" class="empty-state">
+          <div class="swatch-row" aria-hidden="true">
+            <img class="swatch swatch-left" src="/static/img/swatch-1.webp" alt="" width="112" height="112" decoding="async">
+            <img class="swatch swatch-mid" src="/static/img/swatch-2.webp" alt="" width="128" height="128" decoding="async">
+            <img class="swatch swatch-right" src="/static/img/swatch-3.webp" alt="" width="112" height="112" decoding="async">
+          </div>
+          <h1 class="home-greeting">What would you like to explore today?</h1>
+          <p class="home-subgreeting">Courses, colleges, scholarships, careers: ask me anything.</p>
+          <form id="chat-form" class="chat-input-bar home-form">
+            <div class="chat-input-inner">
+              <div class="input-box">
+                <textarea id="chat-input" placeholder="Ask about courses, degrees, eligibility, scholarships, job outlook..." rows="2" maxlength="2000" required></textarea>
+                <button type="submit" id="send-btn" aria-label="Send">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                    <path d="M8 2L8 14M8 2L3 7M8 2L13 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <!-- Chat Inner: ONE wrapper holding all messages -->
+        <div id="chat-inner" class="chat-inner"></div>
+      </div>
+
+      <!-- Chat Status / Error Line -->
+      <div id="chat-status" class="chat-status" style="display: none;"></div>
+    </div>
+  </div>
+
+  <!-- Profile Slide-Over Panel & Backdrop -->
+  <div id="profile-backdrop" class="modal-backdrop" aria-hidden="true"></div>
+  <aside id="profile-panel" class="profile-panel" aria-label="Student Profile Panel">
+    <img class="panel-banner-img" src="/static/img/avatar-3.webp" alt="" width="420" height="72" decoding="async">
+    <div class="panel-header">
+      <div class="panel-header-text">
+        <h2 class="panel-title">About you</h2>
+        <p class="panel-subtitle">Helps me give better guidance. Fill in what you like.</p>
+      </div>
+      <button type="button" id="close-profile-btn" class="close-panel-btn" aria-label="Close profile">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="profile-body">
+      <form id="profile-form" class="profile-fields-grid">
+        <label class="profile-field">
+          <span>Current Level</span>
+          <input type="text" id="p-level" name="level" placeholder="e.g. 10th, 12th, diploma, UG, PG">
+        </label>
+
+        <label class="profile-field">
+          <span>Stream / Field</span>
+          <input type="text" id="p-stream" name="stream" placeholder="e.g. Computer Engineering, Science, BCom">
+        </label>
+
+        <label class="profile-field">
+          <span>Semester / Year</span>
+          <input type="text" id="p-semester-or-year" name="semester_or_year" placeholder="e.g. 2nd Year, 4th Sem">
+        </label>
+
+        <label class="profile-field">
+          <span>State / Region</span>
+          <input type="text" id="p-state" name="state" placeholder="e.g. Gujarat, Maharashtra, Germany">
+        </label>
+
+        <label class="profile-field">
+          <span>Category</span>
+          <input type="text" id="p-category" name="category" placeholder="e.g. General, OBC, SC, ST, EWS">
+        </label>
+
+        <label class="profile-field">
+          <span>Goal / Interest</span>
+          <input type="text" id="p-goal" name="goal" placeholder="e.g. job, study abroad, diploma">
+        </label>
+
+        <label class="profile-field field-span-2">
+          <span>Preferred Language</span>
+          <input type="text" id="p-language" name="language" placeholder="e.g. English, Hindi, German">
+        </label>
+      </form>
+    </div>
+
+    <div class="profile-footer">
+      <button type="button" id="save-profile-btn" class="primary-btn">Save</button>
+      <button type="button" id="clear-profile-btn" class="secondary-btn clear-all-btn">Clear All</button>
+    </div>
+  </aside>
 
   <script src="/static/app.js"></script>
 </body>

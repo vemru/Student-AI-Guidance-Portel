@@ -1,0 +1,95 @@
+# config/verified_facts.yaml
+# HUMAN-CHECKED LIBRARY. Seeded 2026-11-04 from the official-portal fact audit
+# (gemini-3.8-flash-high; verdict table reviewed in session).
+# Review/edit every line before submission. Facts here outrank web snippets.
+# Rules: one verifiable claim per entry, official URL only, keep checked date.
+
+- id: tg-polycet-exam
+  title: TG POLYCET — Telangana polytechnic entrance
+  topic: admission
+  country: IN
+  level: any
+  checked: 2026-11-04
+  url: https://polycet.sbtet.telangana.gov.in/
+  text: Diploma admission in Telangana is through TG POLYCET (formerly TS POLYCET), conducted by SBTET Telangana.
+
+- id: tg-eapcet-exam
+  title: TG EAPCET — Telangana 1st-year B.Tech entrance
+  topic: admission
+  country: IN
+  level: ug
+  checked: 2026-11-04
+  url: https://eapcet.tgche.ac.in/
+  text: First-year B.Tech admission in Telangana is through TG EAPCET (formerly TS EAMCET), conducted by TGCHE. TG ECET is only for lateral entry and is not the 1st-year entrance.
+
+- id: tg-polytechnic-fees
+  title: Telangana polytechnic tuition fees
+  topic: finance
+  country: IN
+  level: diploma
+  checked: 2026-11-04
+  url: https://tgpolycet.nic.in/
+  text: Regulated annual polytechnic tuition in Telangana is Rs 3,800 in government polytechnics and Rs 14,900 to Rs 39,880 in private unaided polytechnics (2025-26).
+
+- id: tg-btech-fees
+  title: Telangana B.Tech tuition fees (TAFRC)
+  topic: finance
+  country: IN
+  level: ug
+  checked: 2026-11-04
+  url: https://tgeapcet.nic.in/
+  text: TAFRC fixes B.Tech tuition college-wise in Telangana from Rs 45,000 up to Rs 1,83,000 per year; there is no single flat state fee (2025-28 block period).
+
+- id: tfws-income-ceiling
+  title: TFWS income ceiling
+  topic: scholarship
+  country: IN
+  level: any
+  checked: 2026-11-04
+  url: https://www.aicte.gov.in/
+  text: The AICTE Tuition Fee Waiver Scheme (TFWS) ceiling is Rs 8 lakh family income per year. Telangana ePASS RTF limits are Rs 1.5 to 2 lakh per year. Rs 6.18 lakh is not an official ceiling.
+
+- id: karnataka-snq
+  title: Karnataka SNQ fee waiver
+  topic: scholarship
+  country: IN
+  level: ug
+  checked: 2026-11-04
+  url: https://cetonline.karnataka.gov.in/kea
+  text: Karnataka's 100% tuition waiver for families below Rs 8 lakh income is the Supernumerary Quota (SNQ), administered by KEA — not "DDT".
+
+- id: karnataka-kcet-fees
+  title: Karnataka KCET and B.E. fees
+  topic: admission
+  country: IN
+  level: ug
+  checked: 2026-11-04
+  url: https://cetonline.karnataka.gov.in/kea
+  text: Engineering admission in Karnataka is through KCET (KEA UGCET). Annual B.E. fees are about Rs 44,200 in government colleges and Rs 1.12 to 1.30 lakh in private colleges (2025-26). KEAM is Kerala, not Karnataka.
+
+- id: gujarat-gujcet-acpc
+  title: Gujarat GUJCET and ACPC
+  topic: admission
+  country: IN
+  level: ug
+  checked: 2026-11-04
+  url: https://gujacpc.admissions.nic.in/
+  text: Gujarat degree admissions use GUJCET (Gujarat Common Entrance Test, GSEB) for the exam and ACPC for counselling. "GSEET" and "GUCTET" do not exist. ACPC handles engineering; ACPUGMEC handles medical (NEET).
+
+- id: lateral-entry-rule
+  title: Lateral entry into B.Tech
+  topic: admission
+  country: IN
+  level: diploma
+  checked: 2026-11-04
+  url: https://www.aicte.gov.in/
+  text: Lateral entry admits diploma holders into the second year (third semester) of the four-year B.Tech programme, requiring a completed 3-year diploma with at least 45% (40% for reserved categories). Three years of B.Tech study remain.
+
+- id: nda-entry
+  title: NDA entry route
+  topic: admission
+  country: IN
+  level: any
+  checked: 2026-11-04
+  url: https://upsc.gov.in/
+  text: NDA entry is through the UPSC NDA & NA written exam, not a direct 12th entry. The Army wing accepts any stream; direct 10+2 entries are Army TES and Navy B.Tech.

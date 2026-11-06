@@ -160,9 +160,42 @@ def run(check_only: bool = False, only_id: str | None = None) -> None:
         print(f"Total chunks in database: {store.count_chunks()}")
 
 
+LIBRARY_FILE = "config/verified_facts.yaml"
+
+
+def load_library(path: str = LIBRARY_FILE) -> list[dict]:
+    with open(path, "r", encoding="utf-8") as f:
+        return [e for e in (yaml.safe_load(f) or [])
+                if isinstance(e, dict) and e.get("id") and e.get("text") and e.get("url")]
+
+
+def ingest_library(entries: list[dict]) -> int:
+    # Human-checked facts (source_type=library) beat web snippets in ranking.
+    store.delete_library_chunks()
+    now = int(time.time())
+    for e in entries:
+        header = f"{e.get('title', e['id'])} · {e.get('country', 'global')} · {e.get('topic', 'general')}"
+        body = f"{header}\n\n{e['text'].strip()}"
+        meta = {
+            "source_id": e["id"], "source_url": e["url"], "title": e.get("title", e["id"])[:200],
+            "source_type": "library", "country": str(e.get("country", "global")),
+            "topic": str(e.get("topic", "general")), "level": str(e.get("level", "any")),
+            "language": "en", "published_at": 0, "fetched_at": now,
+            "content_hash": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            "embed_model": llm.EMBED_MODEL,
+        }
+        store.upsert_chunks([f"lib_{e['id']}"], [body], llm.embed([body]), [meta])
+    return len(entries)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ingest sources into ChromaDB")
     parser.add_argument("--check", action="store_true", help="Check extraction without indexing")
     parser.add_argument("--only", type=str, default=None, help="Process only source with this id")
+    parser.add_argument("--library", action="store_true", help="Ingest config/verified_facts.yaml only")
     args = parser.parse_args()
-    run(check_only=args.check, only_id=args.only)
+    if args.library:
+        print(f"Library entries indexed: {ingest_library(load_library())}")
+        print(f"Total chunks in database: {store.count_chunks()}")
+    else:
+        run(check_only=args.check, only_id=args.only)

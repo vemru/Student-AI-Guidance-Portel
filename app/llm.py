@@ -11,11 +11,9 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_MODEL = os.getenv("LLM_MODEL", "openrouter/free")
 PLANNER_MODEL = os.getenv("PLANNER_MODEL") or LLM_MODEL
-# Optional second_provider; all three set enables one fallback retry in ask().
 LLM_FALLBACK_BASE_URL = os.getenv("LLM_FALLBACK_BASE_URL", "")
 LLM_FALLBACK_API_KEY = os.getenv("LLM_FALLBACK_API_KEY", "")
 LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "")
-
 EMBED_BASE_URL = os.getenv("EMBED_BASE_URL", "http://localhost:11434/v1")
 EMBED_API_KEY = os.getenv("EMBED_API_KEY", "ollama")
 EMBED_MODEL = os.getenv("EMBED_MODEL", "embeddinggemma:300m")
@@ -36,8 +34,7 @@ def get_fallback_client() -> OpenAI | None:
 
 
 def _complete(client: OpenAI, model_name: str, payload: list, temperature: float) -> str:
-    resp = client.chat.completions.create(
-        model=model_name, messages=payload, temperature=temperature)
+    resp = client.chat.completions.create(model=model_name, messages=payload, temperature=temperature)
     if not getattr(resp, "choices", None):
         err = (getattr(resp, "model_extra", {}) or {}).get("error") or resp
         raise RuntimeError(f"upstream refusal for {model_name}: {err}")
@@ -45,20 +42,14 @@ def _complete(client: OpenAI, model_name: str, payload: list, temperature: float
 
 
 def _is_provider_failure(exc: BaseException) -> bool:
-    # 402/429/5xx, timeouts, connection errors, refusals -> True; other 4xx -> False
     if isinstance(exc, APIConnectionError):
         return True
     code = getattr(exc, "status_code", None)
-    if isinstance(code, int):
-        return code in (402, 429) or code >= 500
-    return isinstance(exc, RuntimeError)
+    return (code in (402, 429) or code >= 500) if isinstance(code, int) else isinstance(exc, RuntimeError)
 
 
 def ask(messages: list[dict], model: str | None = None, system: str | None = None, temperature: float = 0.5) -> str:
-    payload = []
-    if system:
-        payload.append({"role": "system", "content": system})
-    payload.extend(messages)
+    payload = ([{"role": "system", "content": system}] if system else []) + messages
     try:
         return _complete(get_llm_client(), model or LLM_MODEL, payload, temperature)
     except Exception as primary:
@@ -66,8 +57,8 @@ def ask(messages: list[dict], model: str | None = None, system: str | None = Non
         if not _is_provider_failure(primary) or fb_client is None:
             raise
         code = getattr(primary, "status_code", None)
-        label = str(code) if isinstance(code, int) else type(primary).__name__
-        print(f"primary LLM failed ({label}), using fallback", file=sys.stderr)
+        print(f"primary LLM failed ({code if isinstance(code, int) else type(primary).__name__}), using fallback",
+              file=sys.stderr)
         try:
             return _complete(fb_client, LLM_FALLBACK_MODEL, payload, temperature)
         except Exception as fb:
@@ -77,8 +68,7 @@ def ask(messages: list[dict], model: str | None = None, system: str | None = Non
 def clean_json_str(raw: str) -> str:
     cleaned = raw.strip()
     if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```[a-zA-Z]*\n?", "", cleaned)
-        cleaned = re.sub(r"\n?```$", "", cleaned)
+        cleaned = re.sub(r"\n?```$", "", re.sub(r"^```[a-zA-Z]*\n?", "", cleaned))
     match = re.search(r"\{.*\}", cleaned, re.DOTALL)
     return match.group(0) if match else cleaned
 
@@ -86,7 +76,7 @@ def clean_json_str(raw: str) -> str:
 def _fallback_plan(fallback_query: str) -> dict:
     q = fallback_query.strip()
     return {"profile_update": {}, "topic": "general", "needs_fresh": True,
-            "queries": [q] if q else []}
+            "queries": [q] if q else [], "search_query": q, "market_query": ""}
 
 
 def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
@@ -96,15 +86,19 @@ def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
             profile_update = data.get("profile_update")
             if not isinstance(profile_update, dict):
                 profile_update = {}
-            queries = data.get("queries")
-            if not isinstance(queries, list) or not queries:
-                queries = [fallback_query.strip()] if fallback_query.strip() else []
-            return {
-                "profile_update": profile_update,
-                "topic": data.get("topic", "general"),
-                "needs_fresh": bool(data.get("needs_fresh", False)),
-                "queries": queries[:3],
-            }
+            legacy = data.get("queries")
+            legacy = legacy if isinstance(legacy, list) else []
+            search_q = data.get("search_query")
+            if not isinstance(search_q, str) or not search_q.strip():
+                search_q = legacy[0] if legacy and isinstance(legacy[0], str) else ""
+            if not search_q.strip():
+                search_q = fallback_query.strip()
+            market_q = data.get("market_query")
+            market_q = market_q.strip() if isinstance(market_q, str) else ""
+            queries = [q for q in (search_q, market_q) if q]
+            return {"profile_update": profile_update, "topic": data.get("topic", "general"),
+                    "needs_fresh": bool(data.get("needs_fresh", False)),
+                    "search_query": search_q, "market_query": market_q, "queries": queries}
     except Exception:
         pass
     return _fallback_plan(fallback_query)
@@ -115,12 +109,10 @@ def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict
     last_text = user_msgs[-1].get("content", "") if user_msgs else ""
     p = profile or {}
     fallback = f"{p.get('country', '')} {p.get('level', '')} {p.get('field', '')} {last_text[:200]}".strip()
-
     prompt_messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": f"Current profile: {json.dumps(p)}\nRecent conversation:\n{json.dumps(messages[-4:])}"},
     ]
-
     raw = ""
     try:
         raw = ask(prompt_messages, model=PLANNER_MODEL, temperature=0.1)
@@ -129,24 +121,20 @@ def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict
             return res
     except Exception:
         pass
-
     if raw:
         try:
             retry_msgs = prompt_messages + [
                 {"role": "assistant", "content": raw},
                 {"role": "user", "content": "Return ONLY valid JSON matching the schema, with no markdown fences."},
             ]
-            retry_raw = ask(retry_msgs, model=PLANNER_MODEL, temperature=0.1)
-            return parse_planner_json(retry_raw, fallback_query=fallback)
+            return parse_planner_json(ask(retry_msgs, model=PLANNER_MODEL, temperature=0.1), fallback_query=fallback)
         except Exception:
             pass
-
     return parse_planner_json("", fallback_query=fallback)
 
 
 def embed(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
-    client = get_embed_client()
-    resp = client.embeddings.create(input=texts, model=EMBED_MODEL)
+    resp = get_embed_client().embeddings.create(input=texts, model=EMBED_MODEL)
     return [item.embedding for item in resp.data]

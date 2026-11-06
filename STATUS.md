@@ -1,31 +1,33 @@
 # STATUS.md  (max 40 lines — rewrite, don't append)
 
-**Current phase:** 7 — Polish + report (tooling/artifacts done; human finishing steps below)
-**Last updated:** 2026-11-03
+**Current phase:** 7 — Polish + report (stabilization pass done 2026-11-05; human finishing steps below)
+**Last updated:** 2026-11-05
 
 ## Works now
-- Sources: 60 official entries in `config/sources.yaml` — 55 rich (≥1,000 chars at ingest-parity fetch), 0 SSL/403 failures, 15 country tags (incl. `global`), 11 topics; 8 broken/JS pages swapped, 17 added, 3 thin URLs upgraded (all fetch-verified 2026-11-03)
-- Index rebuilt: **294 chunks (7.6 MB)** · full ingest 0 failures (52 indexed, 8 hash-skips) · old-URL orphan probe: 0 stray chunks
-- Providers verified live (200 OK): primary `openai/gpt-oss-120b` (Groq) + fallback `models/gemini-3.5-flash-lite` (Gemini OpenAI-compat)
-- Held-out eval completed and graded: 20/20 answered (served by the `openrouter/free` router; mid-run 429s resolved on re-run) — mean 10.65/12 ≈ 88.8%, pass 18/20 = 90% (`eval/scoring_sheet.md`)
-- Earlier today: retrieval ablation 10/10 in all 4 cells · dev answers 10/10 with 32 citations, 0 errors (docs/answer_eval_dev.md)
-- Chat UI: bot answers render as safe markdown (escape-first renderer: headings, bold/italic, lists, pipe tables, `<br>`); inline `[n]` markers renumbered to the printed Cited Sources list with dangling markers stripped; repeated paragraph blocks collapsed
+- Dual-query planner (`app/llm.py`): planner JSON emits `search_query` (required, statutory/official) + optional `market_query` (career/job/apprenticeship only), with legacy `queries` kept for old mocks; fallback plan safe on any shape
+- Retrieval gate (`app/main.py`): live search runs when `market_query` is set or strong local chunks < 2 (>=2 VERIFIED library chunks >= 0.62 suppress live); both queries run in parallel (ThreadPoolExecutor, max_workers=2), one failing can't kill the other
+- Web results merged in deterministic order and deduped by normalized URL (`app/search.py` `normalize_url`/`merge_results`); citation renumbering runs after normalization (fullwidth 【n】 -> [n] before counting)
+- Source tiers enforced (`filter_live_results`): factual queries keep OFFICIAL web results only; career queries add career blogs; COMMUNITY never enters context ((`app/main.py` + `app/sources.py`))
+- Deterministic guardrails added: `soften_eligibility` (never "you are/fully eligible", "you qualify"), `drop_unasked_diploma_advice` (diploma-after-12th verdict only when the user mentioned a diploma); existing guards kept (tables, foreign, repeats, word caps)
+- `config/verified_facts.yaml`: 10 human-checked facts (TG POLYCET, TG EAPCET, diploma Rs 3,800 / Rs 14,900–39,880, TAFRC Rs 45k–1.83L, TFWS Rs 8L, Karnataka SNQ, KCET Rs 44,200 / Rs 1.12–1.30L, GUJCET/ACPC, lateral 45%/3 yrs, NDA via UPSC) — ranked above web on conflict
+- Fact-check after stabilization: Q1–Q10 correct (Q1–Q9 verified on the final pipeline; Q10 verified post-guard), C1/C2 career probes correct, no fake URLs, verdict-first in sentence 1
+- Tests: 61 passing (33 base + 10 `test_counselor.py` + 18 `test_multi_query.py`: planner defaults/legacy, gate <2 + market, parallel + dedupe order, failure isolation, source tiers, eligibility softener, diploma guard, fullwidth normalization)
+- Index rebuilt: **307 chunks** · 10 library entries + KEA UGCET 2026 page · 0 failures
+- Providers verified live: primary `openai/gpt-oss-120b` (Groq) + fallback `models/gemini-3.5-flash-lite`; Serper search API live
+- UI screenshots refreshed 2026-11-05 (1440x900): `docs/screenshots/ui-chat-sources.png` (VERIFIED badge + [1] pills), `ui-hindi-reply.png` (OFFICIAL badge, Hindi reply)
 
 ## Size check
-- `app/` LOC: **683 / 700** (PASS — compacted to budget; 33/33 tests pass) · `ingest.py` 168 / 250 · `eval/run_eval.py` 212
-- Index chunks: **294 / 5000** (7.6 MB) · Deps unchanged
+- `app/` LOC: **777 / 900** · `ingest.py` 201 / 250 · tests 61 passing · Index chunks 307 / 5000 · Deps unchanged
 
-## Notes
-- The fresh-clone dry-run earlier verified the README flow against the then-10-source build (43 chunks); the index has since grown to 294 — re-derive before the demo recording.
+## Before / after fact-check (Q1–Q10)
+- Before (audit probe, `/tmp/opencode/probe_results.txt`): TRUE Q1, Q9 · PARTLY Q3, Q4 · FALSE Q2, Q5, Q6, Q7, Q8, Q10 (6/10 false)
+- After (2026-11-05): 10/10 TRUE with VERIFIED/OFFICIAL citations; C1 = 3 concrete tracks (JE exams / NATS / DET / lateral entry), C2 = verdict-first against diploma-after-12th
 
 ## Before final submission (HUMAN checklist)
-- [x] Copy graded totals into `docs/EVAL_RESULTS.md` (2026-11-03: held-out calibration + retrieval, transcribed from `eval/scoring_sheet.md`)
-- [x] Re-run retrieval on the 294-chunk index: **9/10 (90.0%) in all 4 ablation cells, PASS (≥0.70)** — sole miss q6 = stale expected URL (pre-swap `/explore-careers` base); the upgraded `/all-careers` chunks rank #1–#2, so substance is unchanged before→after. Optional: grow `eval/retrieval_questions.json` to 20 and fix q6's URL (your file).
-- [x] UI screenshots into README (`docs/screenshots/ui-chat-sources.png` & `ui-hindi-reply.png` captured live at 1440x900)
 - [ ] Grade PRD §9 boxes; run the PRD §8 demo live for the recording
 - [ ] Re-check Reddit's current terms before the viva (DATA_PLAN §2 note)
-- [ ] Review + commit uncommitted files (`config/sources.yaml`, `STATUS.md`, `DATA_PLAN.md`, `docs/REPORT_OUTLINE.md`)
+- [ ] Review + commit uncommitted files (app/*, config/*, ingest.py, tests/, STATUS.md, docs/screenshots/*, static/*)
 - [ ] Decide what tests/notes stay for submission (CODE_STYLE §7)
 
 ## Parked ideas (NOT building)
-- Phase 6 items (keyword boost, write-through) only if new retrieval numbers on the 294-chunk index show a need
+- Deterministic LLM-output linting beyond the current 2 guardrails too brittle; rely on prompts + source tiers
