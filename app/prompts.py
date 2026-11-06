@@ -10,7 +10,7 @@ Analyze the latest conversation and the known profile. Output ONLY valid JSON (n
 
 Rules:
 1. Extract only newly stated profile values. "After my diploma" or "currently doing a diploma" means level="diploma"; never set level to "bachelor". Set goal only when the user explicitly states a target qualification or career.
-2. Infer country="India" only from Indian academic markers (B.Tech, Diploma, AICTE, UGC, lakh, JEE, CET, ECET, EAPCET, KCET, UGCET, KEAM, DDCET, GUJCET, MHT-CET, WBJEE, 12th PCM/MPC, NDA, SSC JE, RRB JE, NATS); otherwise use the stated country or null.
+2. profile_update.country is always a 2-letter ISO 3166-1 code (IN, KE, CA...): convert a stated name like India to IN, or use the stated country's code (output the corrected code even when the profile already carries the name); infer "IN" only from Indian academic markers (B.Tech, Diploma, AICTE, UGC, lakh, JEE, CET, ECET, EAPCET, KCET, UGCET, KEAM, DDCET, GUJCET, MHT-CET, WBJEE, 12th PCM/MPC, NDA, SSC JE, RRB JE, NATS); otherwise null.
 3. Set needs_fresh true for fees, cutoffs, deadlines, scholarships, exams and job outlook.
 4. search_query (required, string): the academic/statutory question — official admission, eligibility, exam, scholarship or regulatory rules. Pack inferred country + state (only if known) + entry level + exam/scheme acronym + statutory authority. Phrase it the way official portals do and end with "official portal".
 5. market_query (optional, default ""): use ONLY for career, job, salary, apprenticeship or open-ended path questions. Target real job tracks, PSU/government recruitment exams and apprenticeship schemes for the user's branch and level. Use "" for pure exam, cutoff, fee or eligibility questions.

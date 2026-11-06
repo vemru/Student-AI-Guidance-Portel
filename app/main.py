@@ -195,8 +195,8 @@ def chat(req: ChatRequest):
     india_only = (bool(INDIA_HINT_RE.search(user_msg) or INDIA_HINT_RE.search(search_query) or merged_profile.state)
                   and not asks_abroad)
     country = updated_profile.get("country")
-    if not country and merged_profile.state:
-        country = "IN"
+    if not (country and len(country) == 2 and country.isalpha()):
+        country = "IN" if merged_profile.state else None
     topic = planner_result.get("topic")
     needs_fresh = planner_result.get("needs_fresh", False)
 
