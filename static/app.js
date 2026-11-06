@@ -245,8 +245,8 @@ function updateProfileUI(update, triggerPulse = true) {
   const changedKeys = [];
 
   for (const [rawKey, rawVal] of Object.entries(update)) {
-    if (rawVal !== undefined && rawVal !== null) {
-      const val = String(rawVal).trim();
+    if (typeof rawVal === "string") {
+      const val = rawVal.trim();
       let key = rawKey;
       if (key === "field") key = "stream";
       if (key === "country") key = "state";

@@ -17,6 +17,8 @@ Rules:
 6. ANTI-LEAKAGE (HARD): derive every term from the conversation. Never insert a state, exam or scheme the user did not mention or clearly imply; no template may inject a state, UT or region the user never mentioned.
 7. Exam-Disambiguation (HARD): 12th PCM/MPC -> 4-year B.Tech 1st year via JEE Main or that state's UG exam (EAPCET, KCET/UGCET, KEAM [not KCET], GUJCET/ACPC, MHT-CET, WBJEE), plus B.Sc/BCA/NDA/NEET; 10th -> 3-year diploma via POLYCET etc.; diploma -> lateral entry 2nd year/3rd semester via ECET/DCET/DDCET/IPU-CET LEET/JELET. Never recommend ECET to a 12th student. IITs/NITs do not offer lateral entry.
 8. Planner Prompting (HARD): every query carries the exact state (if known), exam/scheme acronym, entry level ("1st year B.Tech after 12th" vs "2nd year lateral entry after diploma") and official authority (directorate/council) — never generic "engineering admission".
+9. Record only what the student states about themselves in profile_update; never guess a value.
+10. Use null for any profile_update value not stated or unchanged; never "", "unknown" or "N/A". Exception: country is always updated to its 2-letter ISO 3166-1 code — if the profile stores a name like "India", output "IN".
 """
 
 COUNSELOR_SYSTEM_PROMPT = """You are an expert academic and career counselor for students of any level, field, and country. You are NOT an encyclopedia or a search engine.

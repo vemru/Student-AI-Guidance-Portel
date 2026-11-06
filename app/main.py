@@ -2,7 +2,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from app.models import ChatRequest, ChatResponse, Source, StudentProfile
+from app.models import ChatRequest, ChatResponse, Source, StudentProfile, Profile
 from app.prompts import PLANNER_SYSTEM_PROMPT, build_counselor_prompt, extract_profile_updates
 from app.retrieval import build_contextual_query
 import app.llm as llm
@@ -183,8 +183,9 @@ def chat(req: ChatRequest):
     except Exception:
         planner_result = {"profile_update": {}, "topic": "general", "needs_fresh": True, "queries": []}
 
-    profile_update = planner_result.get("profile_update", {})
-    updated_profile = {**current_profile, **{k: v for k, v in profile_update.items() if v is not None}}
+    profile_update = {k: v.strip()[:200] for k, v in planner_result.get("profile_update", {}).items()
+                      if k in Profile.model_fields and isinstance(v, str) and v.strip()}
+    updated_profile = {**current_profile, **profile_update}
     queries = planner_result.get("queries", [])
     search_query = planner_result.get("search_query") or (queries[0] if queries else contextual_query)
     market_query = planner_result.get("market_query", "")
