@@ -62,6 +62,7 @@ Build order follows the real flow: **index and retrieval first, live search seco
 - [ ] README with screenshots; `docs/REPORT_OUTLINE.md` (intro, literature, design, data pipeline, evaluation, limitations, ethics, future scope)
 - [ ] Future scope = everything in `PRD.md` §7 plus the Reddit situation explained
 - [ ] Final checklist in `STATUS.md` ("Before final submission")
+- [ ] Profile hardening (country code, planner output checks, panel persistence)
 **Done when:** a fresh clone runs from the README alone (ingest + run). **Project complete.**
 
 ---
