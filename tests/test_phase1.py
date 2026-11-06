@@ -236,3 +236,53 @@ def test_ask_empty_choices_falls_back(capsys):
         out = llm.ask([{"role": "user", "content": "hi"}])
     assert out == "saved"
     assert capsys.readouterr().err.count("primary LLM failed (RuntimeError), using fallback") == 1
+
+
+# ---- Profile hardening ----
+
+PLANNER_OK = '{"profile_update": {}, "topic": "general", "needs_fresh": false, "queries": []}'
+ANSWER_OK = "Here are some pathways to consider."
+
+
+def _post_chat(planner_json):
+    with patch("app.llm.ask") as mock_ask, \
+            patch("app.retrieval.retrieve") as mock_retrieve, \
+            patch("app.search.web_search", return_value=[]):
+        mock_ask.side_effect = [planner_json, ANSWER_OK]
+        mock_retrieve.return_value = ([], False)
+        resp = client.post(
+            "/api/chat",
+            json={"messages": [{"role": "user", "content": "I want to study nursing in Canada."}]},
+        )
+        assert resp.status_code == 200
+        retrievals = list(mock_retrieve.call_args_list)
+    return resp.json(), retrievals
+
+
+def test_profile_update_merge_drops_and_trims():
+    marks = "x" * 250
+    planner = ('{"profile_update": {"country": "", "level": "  12th  ", "marks": "' + marks
+               + '", "language": 123, "hobby": "football"}, "topic": "general", "needs_fresh": false, "queries": []}')
+    data, _ = _post_chat(planner)
+    assert data["profile_update"] == {"level": "12th", "marks": "x" * 200}
+
+
+def test_country_free_text_means_no_filter():
+    data, retrievals = _post_chat(
+        '{"profile_update": {"country": "Canada"}, "topic": "admission", "needs_fresh": false, "queries": []}')
+    assert data["profile_update"]["country"] == "Canada"
+    assert all(c.kwargs["country"] is None for c in retrievals)
+
+
+def test_country_two_letter_code_filters():
+    _, retrievals = _post_chat(
+        '{"profile_update": {"country": "CA"}, "topic": "admission", "needs_fresh": false, "queries": []}')
+    assert all(c.kwargs["country"] == "CA" for c in retrievals)
+
+
+def test_profile_country_cap_at_200():
+    from pydantic import ValidationError
+    from app.models import Profile
+    with pytest.raises(ValidationError):
+        Profile(country="a" * 201)
+    Profile(country="b" * 200)
