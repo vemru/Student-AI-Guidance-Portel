@@ -1,5 +1,5 @@
 import re
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -39,11 +39,14 @@ class StudentProfile(BaseModel):
         return self.sanitize()
 
 
+Short = Annotated[Optional[str], Field(max_length=200)]
+
+
 class Profile(StudentProfile):
-    country: Optional[str] = None
-    field: Optional[str] = None
-    marks: Optional[str] = None
-    budget: Optional[str] = None
+    country: Short = None
+    field: Short = None
+    marks: Short = None
+    budget: Short = None
 
 
 class ChatMessage(BaseModel):
