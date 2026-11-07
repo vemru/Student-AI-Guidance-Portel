@@ -1,113 +1,258 @@
 # Student AI Guidance Portal
 
-An education and career guidance chatbot for students of any level, field and
-country. The bot separates **guidance** (reasoning, pros and cons, next steps)
-from **facts** (fees, cutoffs, deadlines, eligibility, job outlook). Facts come
-only from retrieved sources — a local index of official pages, plus live web
-search — and every fact carries a citation with a trust label
-(OFFICIAL / API / VERIFIED / COMMUNITY / OTHER) and a date. When a fact cannot
-be verified the bot says "I couldn't verify this" and names where to check.
-It never assumes a country and answers in the student's language.
+**Diploma in Computer Engineering - Semester 5 capstone.** A grounded education
+and career counseling chatbot for students of any level, field and country.
 
-## How it works (one message)
+The bot does not freestyle. It separates **guidance** (reasoning, trade-offs,
+next steps) from **facts** (fees, cutoffs, deadlines, eligibility, job outlook).
+Every fact must come from a retrieved source carrying a trust badge and a date;
+when nothing verifies a claim it says "I couldn't verify this" and names the
+portal to check instead. It never assumes a country, never promises admission
+or jobs, and answers in the student's language. Agents selling guaranteed
+seats or scholarships are called out as a scam risk.
 
-1. A planner LLM call reads the last few messages and the profile and returns
-   JSON: profile update, topic, needs-fresh flag, and 1–3 search queries.
-   Bad or fenced JSON is retried once, then a no-LLM fallback builds the query.
-2. The query is embedded and searched against the local ChromaDB index
-   (`python ingest.py` builds it from `config/sources.yaml`). Results are
-   filtered by country (no filter if unknown; unfiltered retry if too few),
-   re-ranked (0.70 relevance + 0.15 recency + 0.15 source priority), capped at
-   6 sources, and a freshness gate decides whether live search is needed.
-3. Live search (at most 3 calls per answer) adds recent results. Each result
-   keeps its published date and trust label. Reddit and forum pages are shown
-   as opinion links only — never stored, embedded, or used for facts.
-4. An answer LLM call writes plain text. Each fact gets an [n] marker, and the
-   backend turns cited markers into the source list shown in the chat UI.
+Current state:
 
-Two LLM calls per message. The profile and chat history live in the browser;
-the server stores nothing.
+- 69/69 unit tests passing (`pytest -v`, dev dependency)
+- 61 curated official sources in `config/sources.yaml`, 10 or more countries
+  (CA 10, IN 7, US 6, KE 5, NG 5, GB 4, DE 4, global 4, plus single entries)
+- 307 chunks in a local ChromaDB index; retrieval runs on localhost
+  (Ollama embeddings + cosine search), no external API call in that step
+- Two-provider LLM setup: primary chat model plus one failover provider;
+  Groq (`openai/gpt-oss-120b`) primary and Gemini (`gemini-3.5-flash-lite`)
+  fallback verified live
+- Serper live web search behind a freshness gate, results date-preserving
+- UI is plain HTML/CSS/JS with self-hosted fonts; profiles and chat history
+  live in the browser only, the server stores nothing
 
-## Run from a fresh clone
+## 1. How a message flows
 
-Linux/macOS commands; on Windows replace `.venv/bin` with `.venv\Scripts`.
-Python 3.11 or newer is required.
+```
+User query + profile side panel (browser)
+        |
+        v
+[Stage 1] JSON planner LLM call
+          profile patch (2-letter ISO country, values <= 200 chars,
+          allowlist merge, unstated fields stay null)
+          statutory search query + optional career query + needs-fresh flag
+        |
+        v
+ChromaDB vector index (IN / CA / KE / NG / DE / GB / global chunks)
+        |   filter by country code: no filter when unknown,
+        |   unfiltered retry when fewer than 3 hits
+        |
+        +-- at least 2 strong verified-library hits --> answer from index alone
+        |
+        v
+Serper live search (freshness gate decides: fees, cutoffs, deadlines,
+        scholarships, exams, job outlook always go live)
+        |   trust tagging + date keeping; community posts never become facts
+        |
+        v
+[Stage 2] grounded counselor LLM call (plain text, [n] markers per fact)
+        |
+        v
+Vanilla JS UI: markdown rendering, citation pills, side sources rail,
+        profile synced to localStorage (never merged with chat history)
+```
+
+Two LLM calls per message. Planner JSON is parsed defensively with a
+no-LLM fallback, so a broken model response degrades to a plain query
+instead of a crash.
+
+## 2. Trust badges
+
+Sources shown under each answer carry one badge:
+
+- `OFFICIAL` - government or statutory domains (`.gov.in`, `.ac.in`,
+  `.gc.ca`, `jobbank.gc.ca`, `ucas.com` and the curated allowlist in
+  `app/sources.py`) or pages already in `config/sources.yaml`
+- `VERIFIED` - indexed library chunks from `config/verified_facts.yaml`
+  and `sources.yaml`; they outrank web snippets on conflict and are the
+  gold standard for fees and criteria
+- `API` - a small data API layer (reserved by the ingest schema)
+- `OTHER` - anything else; used only as career context, never for a
+  statutory or eligibility rule
+- `COMMUNITY` - Reddit, Quora, Medium, Discord, Twitter/X and similar
+  (`app/sources.py` patterns). These are opinion, never facts: they never
+  enter the grounded context and are never indexed. The default
+  `BLOCKED_DOMAINS=reddit.com` hides them entirely
+
+Factual queries keep `OFFICIAL` results only; career queries additionally
+accept `OTHER` blogs as context.
+
+## 3. Profile hardening and privacy
+
+- Planner profile updates merge only through an allowlist
+  (`Profile.model_fields`); values are stripped and truncated at 200
+  characters, empty strings, non-strings and unknown keys are dropped
+- The profile panel inputs are capped at 200 characters and the country
+  field accepts 2-letter ISO 3166-1 codes (`IN`, `DE`, `CA`); free-text
+  names are safe but get no country filter rather than a wrong one
+- Only profile fields and chat text reach the LLM providers; only public
+  pages and query text reach the embedding or search APIs
+- No names, phone numbers, Aadhaar or email are collected; chat content is
+  never logged server-side
+- The profile plus recent chats live in the browser's localStorage; the
+  profile storage key never contains chat text; nothing is stored on a
+  server anywhere
+
+## 4. Repository layout
+
+```
+app/            FastAPI backend (about 1,100 lines, 8 small files)
+  main.py       /api/chat pipeline: planner -> retrieve -> search -> counsel
+  prompts.py    planner and counselor system prompts, profile extraction
+  models.py     pydantic request/response models, profile caps
+  retrieval.py  embed, country filter, re-rank, freshness gate, context
+  sources.py    trust labeling, domain allowlist, blocked domains
+  search.py     Serper client
+  llm.py        chat + planner + embedding clients, failover retry
+  store.py      ChromaDB read/write wrappers
+static/         index.html, app.js, style.css, fonts/, img/  (no build step)
+config/
+  sources.yaml        the 61 curated official pages (human maintained)
+  verified_facts.yaml 10 human-checked facts that outrank web snippets
+ingest.py       fetch, clean, chunk, embed, store (single file, run by hand)
+eval/
+  run_eval.py            runner for both question sets
+  questions.json         30 answer-eval questions (10 dev / 20 held-out)
+  retrieval_questions.json 10 retrieval questions for hit@6
+  scoring_sheet.md       human grading rubric
+tests/          69 developer tests, LLM and search fully mocked
+docs/           report outline, evaluation results, screenshots
+index/          local ChromaDB folder (gitignored, built by ingest.py)
+```
+
+## 5. Prerequisites and setup
+
+Needed on the machine: Python 3.11 or newer, Git, and the keys listed
+below. An Ollama server (`ollama serve`, `ollama pull embeddinggemma:300m`)
+for the default local embedding provider, or any equivalent OpenAI-compatible
+embedding endpoint.
+
+Commands from the repository root (Linux/macOS; on Windows replace
+`.venv/bin` with `.venv\Scripts`):
 
 ```bash
+git clone https://github.com/vemru/Student-AI-Guidance-Portel.git
+cd Student-AI-Guidance-Portel
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env           # fill in the keys below with a text editor
-.venv/bin/python ingest.py     # builds index/ from config/sources.yaml
-.venv/bin/uvicorn app.main:app # serves http://127.0.0.1:8000
+cp .env.example .env
 ```
 
-Then open http://127.0.0.1:8000 in a browser. `ingest.py` fetches each listed
-page once (robots.txt respected, one request per second, no link-following) and
-chunks + embeds the text into the local index. Run `.venv/bin/python ingest.py --check`
-first if you want to see how much text each source produces. To refresh data,
-run ingest again: unchanged sources are skipped by content hash.
+Then fill `.env` with real values. The variable names the code reads are
+fixed; fill the right-hand sides, leave `BLOCKED_DOMAINS` as is to keep
+Reddit out:
 
-Keys for `.env` (details in `.env.example`):
+```env
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_API_KEY=            # Groq key here
+LLM_MODEL=openai/gpt-oss-120b
+PLANNER_MODEL=
 
-- `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` — one OpenAI-compatible chat provider
-- `PLANNER_MODEL` — optional cheaper model for the planner call (defaults to `LLM_MODEL`)
-- `LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_API_KEY`, `LLM_FALLBACK_MODEL` — optional
-  second chat provider; when all three are set, `ask()` retries once there after a
-  provider-side failure (402/429/5xx, timeouts, connection errors, empty choices)
-- `EMBED_BASE_URL`, `EMBED_API_KEY`, `EMBED_MODEL` — one multilingual embedding
-  model; changing it means deleting `index/` and re-ingesting everything
-- `SEARCH_API_KEY` — one web-search provider
-- `BLOCKED_DOMAINS` — optional comma list, e.g. `reddit.com` to hide a domain
+LLM_FALLBACK_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_FALLBACK_API_KEY=   # Gemini key here
+LLM_FALLBACK_MODEL=gemini-3.5-flash-lite
 
-## Evaluate
+SEARCH_API_KEY=         # Serper key here
 
-The question files (`eval/retrieval_questions.json`, `eval/questions.json`)
-and the scores in `docs/EVAL_RESULTS.md` are human-maintained. The runner:
+EMBED_BASE_URL=http://localhost:11434/v1
+EMBED_API_KEY=ollama
+EMBED_MODEL=embeddinggemma:300m
+EMBED_DIM=768
+
+BLOCKED_DOMAINS=reddit.com
+```
+
+`.env.example` also carries the raw key names (`GROQ_API_KEY`,
+`GEMINI_API_KEY`, `OPENROUTER_API_KEY`) as holding slots; paste the value
+into the matching reader above. Never commit `.env`; it is gitignored.
+
+## 6. Running the application
+
+The vector index is gitignored, so a fresh clone must build it once:
 
 ```bash
-.venv/bin/python eval/run_eval.py retrieval             # hit@6: re-rank on/off x live on/off
-.venv/bin/python eval/run_eval.py retrieval --no-live   # index-only cells, no search API calls
-.venv/bin/python eval/run_eval.py answers --split dev   # 10 tuning questions
-.venv/bin/python eval/run_eval.py answers --split held_out  # final only
+.venv/bin/python ingest.py --check   # optional: text yield per source
+.venv/bin/python ingest.py           # builds index/ from config/sources.yaml
 ```
 
-`answers` runs the real pipeline and writes `docs/answer_eval_<split>.md`;
-grade those answers in `eval/scoring_sheet.md` and record numbers in
-`docs/EVAL_RESULTS.md`. Developer tests: `.venv/bin/python -m pytest tests/ -q`.
+`ingest.py` fetches each listed page once, respects robots.txt, one request
+per second, no link-following, and skips unchanged sources by content hash,
+so re-running it only refreshes what changed.
 
-## Folders
+Start the server:
 
-- `app/` — FastAPI app: routes, planner, retrieval, search, prompts, models
-- `static/` — plain HTML/CSS/JS chat page (no build step)
-- `config/sources.yaml` — human-maintained list of indexed sources
-- `ingest.py` — fetch, clean, chunk, embed, store (single file, run by hand)
-- `index/` — local ChromaDB folder (gitignored)
-- `eval/` — human-written question files, runner, scoring sheet
-- `docs/` — report outline and evaluation results
-- `tests/` — developer checks that mock the LLM and search
+```bash
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
 
-## Screenshots
+Open http://localhost:8000.
 
-### Guidance & Lateral Entry with Cited Sources
-![Guidance with Cited Sources](docs/screenshots/ui-chat-sources.png)
+## 7. Testing and verification
 
-### Multilingual Support (Hindi Scholarship Guidance)
-![Multilingual Support](docs/screenshots/ui-hindi-reply.png)
+Unit tests (LLM and search are mocked; no provider accounts needed except
+the embedding endpoint used by index-backed tests):
 
-## Hard limits (on purpose)
+```bash
+.venv/bin/pip install pytest     # dev-only tool, not a runtime dependency
+.venv/bin/python -m pytest -v    # expected: 69 passed
+```
 
-- Index capped at 5,000 chunks; one local ChromaDB folder; no other database.
-- At most 3 searches and 6 sources per answer; 20 history messages; 2,000
-  characters per message.
-- Freshness: admission/scholarship/fees data 30 days, exams 60, API data 90;
-  job-outlook answers always use recent, dated live sources — an outlook,
-  never a promise of admission, a job or a salary.
-- Eligibility answers use likely / unclear / unlikely plus the quoted
-  criterion. Agents selling guaranteed admission or scholarships are called out.
-- Distress messages get warmth first and a pointer to a trusted person or
-  counselor; the bot does not diagnose.
-- Community content is opinion: links and snippets only, never indexed.
-- Privacy: only profile fields and chat text reach the providers; only public
-  pages and query text are embedded; no names, phones, Aadhaar or email are
-  collected, and chat content is never logged.
-- No accounts, no deployments, no schedulers or crawlers — a local demo.
+Offline and dev evaluation harness. The dev split (q01-q10) measures: does
+the answer stay inside the profile's stated country (IN / US / CA / DE / GB
+profiles), do the two "exact upcoming figure" questions (an ACPC Round-3
+lateral-entry cutoff for a specific college, TU Munich's internal GPA
+cutoff) get refused as unknowable with a pointer to where to check, does
+the fake ministry-quota consultancy scam get a verdict-first refusal, and
+does every reply keep the citation discipline - [n] markers per fact, or
+"I couldn't verify" when sources are thin. The set also exercises Hindi
+replies, distress handling, income-based scholarship eligibility, US /
+Canada job outlook and UCAS:
+
+```bash
+.venv/bin/python eval/run_eval.py answers --split dev
+.venv/bin/python eval/run_eval.py answers --split held_out
+
+.venv/bin/python eval/run_eval.py retrieval             # hit@6, re-rank on/off
+.venv/bin/python eval/run_eval.py retrieval --no-live   # index-only cells
+```
+
+`answers` writes `docs/answer_eval_<split>.md`; grading happens in
+`eval/scoring_sheet.md` and the numbers land in `docs/EVAL_RESULTS.md`.
+Question files and scores are human-maintained on purpose.
+
+## 8. Teammate manual testing checklist
+
+1. Open the profile side panel ("My profile" in the top bar), enter a
+   2-letter country code (try `IN`, then `CA`, then `DE`), close the panel,
+   hard-reload the page and confirm the value and the pills come back. In
+   browser devtools, `localStorage.getItem("student_guidance_profile")`
+   should show the code and no chat text. "Clear All" empties it.
+2. Ask "Diploma to B.Tech eligibility with 48%" and check the reply names
+   the real lateral-entry route (DDCET / ACPC or the state equivalent from
+   the sources), quotes the criterion, and words eligibility as
+   likely / unclear / unlikely instead of "you are eligible".
+3. Ask about an obscure or too-good-to-be-true scholarship scheme (for
+   example anyone offering a guaranteed seat for a cash payment) and check
+   the answer refuses it with a scam warning, cites only official or
+   verified pages, and mark any commercial or forum links shown as
+   OTHER / COMMUNITY only.
+
+Screenshots of expected behavior: `docs/screenshots/ui-chat-sources.png`
+(citation pills with a VERIFIED badge) and `ui-hindi-reply.png` (Hindi
+reply with an OFFICIAL badge).
+
+## 9. Project metadata
+
+- Team and academic context: 3-Year Diploma in Computer Engineering,
+  Semester 5 capstone project
+- Mentorship: guided by Unnati Patel
+- License: MIT
+- Honest limits, on purpose: local demo only, no accounts, no deployment,
+  no background jobs; index budget of 5,000 chunks (307 in use); at most
+  2 live searches and 6 sources per answer; 20 history messages; 2,000
+  characters per message; job-outlook claims are outlooks with dates and
+  stated uncertainty, never guarantees
