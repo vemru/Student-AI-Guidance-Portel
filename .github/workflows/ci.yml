@@ -57,9 +57,16 @@ jobs:
           sleep 4
           ollama pull embeddinggemma:300m
 
-      - name: Seed local verified library index
+      - name: Seed local index for tests
         run: |
           python ingest.py --library
+          python -c "
+          import ingest, hashlib
+          s = {'id': 'bls-ooh-global', 'url': 'https://www.bls.gov/ooh/', 'country': 'US', 'topic': 'job_outlook', 'level': 'any'}
+          text = 'Occupational Outlook Handbook government publication covering hundreds of professions.'
+          chash = hashlib.sha256(text.encode()).hexdigest()
+          ingest.index_source(s, text, 'BLS OOH', chash)
+          "
 
       - name: Run pytest
         env:
