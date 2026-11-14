@@ -62,10 +62,13 @@ jobs:
           python ingest.py --library
           python -c "
           import ingest, hashlib
-          s = {'id': 'bls-ooh-global', 'url': 'https://www.bls.gov/ooh/', 'country': 'US', 'topic': 'job_outlook', 'level': 'any'}
-          text = 'Occupational Outlook Handbook government publication covering hundreds of professions.'
-          chash = hashlib.sha256(text.encode()).hexdigest()
-          ingest.index_source(s, text, 'BLS OOH', chash)
+          s1 = {'id': 'bls-ooh-global', 'url': 'https://www.bls.gov/ooh/', 'country': 'US', 'topic': 'job_outlook', 'level': 'any'}
+          t1 = 'Occupational Outlook Handbook government publication covering hundreds of professions.'
+          ingest.index_source(s1, t1, 'BLS OOH', hashlib.sha256(t1.encode()).hexdigest())
+
+          s2 = {'id': 'unesco-isced-fields', 'url': 'https://uis.unesco.org/en/topic/international-standard-classification-education-isced', 'country': 'global', 'topic': 'general', 'level': 'any'}
+          t2 = 'International Standard Classification of Education ISCED fields of education and training definitions and global framework.'
+          ingest.index_source(s2, t2, 'UNESCO ISCED Fields', hashlib.sha256(t2.encode()).hexdigest())
           "
 
       - name: Run pytest
