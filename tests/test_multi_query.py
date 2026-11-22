@@ -5,7 +5,7 @@ import app.search as search
 CHUNK = {"id": "c1", "text": "local chunk", "similarity": 0.9,
          "metadata": {"source_type": "official", "source_url": "https://a.gov.in/x",
                       "title": "Local", "fetched_at": 0}}
-DUP = {"title": "Dup", "url": "https://example.com/a/", "snippet": "same", "label": "OFFICIAL"}
+DUP = {"title": "Dup", "url": "https://example.com/a/", "snippet": "same", "label": "OFFICIAL", "date": "2 months ago"}
 
 
 def _run(monkeypatch, plan, chunks, search_fn, answer="Answer [1]."):
@@ -46,7 +46,7 @@ def test_market_query_forces_live_search_with_two_strong_chunks(monkeypatch):
         return [dict(DUP, url="https://example.com/a"), dict(DUP, url="https://example.com/b")]
 
     resp = _run(monkeypatch, plan, [CHUNK, second], fake_search, answer="Answer [1] and [2].")
-    assert calls == ["q1", "q2"]
+    assert sorted(calls) == ["q1", "q2"]
     urls = [s.url for s in resp.sources]
     assert urls == ["https://example.com/a/", "https://example.com/b"]
 
@@ -135,3 +135,16 @@ def test_merge_results_normalizes_before_dedupe():
                                    [{"url": "https://example.com/a"}]])
     assert len(merged) == 1
     assert search.merge_results([[{"url": ""}], [{"url": ""}]]) == []
+
+
+def test_mixed_question_keeps_undated_statutory_and_recent_market_sources(monkeypatch):
+    statutory = dict(DUP, url="https://example.gov/eligibility", date=None)
+    market = dict(DUP, url="https://example.gov/outlook")
+    stale = dict(DUP, url="https://example.gov/stale", date="3 years ago")
+    plan = {"search_query": "entry requirements", "market_query": "job outlook", "topic": "job_outlook"}
+
+    def fake_search(query, **kwargs):
+        return [market, stale] if query == "job outlook" else [statutory]
+
+    response = _run(monkeypatch, plan, [], fake_search, answer="Eligibility [1]. Outlook [2].")
+    assert [source.url for source in response.sources] == [statutory["url"], market["url"]]

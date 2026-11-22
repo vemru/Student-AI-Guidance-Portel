@@ -85,6 +85,7 @@ def index_source(s: dict, text: str, title: str, chash: str) -> int:
             "language": "en",
             "published_at": 0,
             "fetched_at": now,
+            "ttl_days": int(s.get("ttl_days", 30)),
             "content_hash": chash,
             "embed_model": llm.EMBED_MODEL,
         })
@@ -137,7 +138,8 @@ def run(check_only: bool = False, only_id: str | None = None) -> None:
 
             chash = hashlib.sha256(text.encode("utf-8")).hexdigest()
             if store.get_existing_hash(url) == chash:
-                print(f"[{sid}] Content hash unchanged, skipping re-index.")
+                store.refresh_source(url, chash, int(time.time()), int(s.get("ttl_days", 30)))
+                print(f"[{sid}] Content unchanged, refreshed check date.")
                 skipped_count += 1
                 continue
 
@@ -181,6 +183,7 @@ def ingest_library(entries: list[dict]) -> int:
             "source_type": "library", "country": str(e.get("country", "global")),
             "topic": str(e.get("topic", "general")), "level": str(e.get("level", "any")),
             "language": "en", "published_at": 0, "fetched_at": now,
+            "checked_at": str(e.get("checked", "")),
             "content_hash": hashlib.sha256(body.encode("utf-8")).hexdigest(),
             "embed_model": llm.EMBED_MODEL,
         }
