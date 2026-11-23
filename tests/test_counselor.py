@@ -46,7 +46,7 @@ def test_india_query_filters_foreign():
     )
     foreign = {"title": "Study in Canada", "url": "https://www.educanada.ca/programs",
                "snippet": "Tuition counted in CAD.", "date": "2026-05-01", "label": "OFFICIAL"}
-    data = chat("what should i do after 12th science?", mock_answer, search_results=[foreign])
+    data = chat("what should i do after 12th science in India?", mock_answer, search_results=[foreign])
     blob = str(data)
     assert "canada" not in blob.lower()
     assert "cad" not in blob.lower()
@@ -94,11 +94,12 @@ def test_comma_markers_resolve_to_multiple_sources():
     assert main.align_inline_citations("see [1, 3]", {1: 1, 3: 2}) == "see [1, 2]"
 
 
-def test_missing_marker_added_when_figure_is_quoted():
-    srcs = [{"snippet": "fees are Rs 3,800 in government polytechnics"}]
-    assert main.cite_missing_facts("Fees: Rs 3,800 per year", srcs) == "Fees: Rs 3,800 [1] per year"
-    assert main.cite_missing_facts("Fees vary", srcs) == "Fees vary"
-    assert main.cite_missing_facts("Rs 3,800 [2]", srcs) == "Rs 3,800 [2]"
+def test_matching_number_does_not_create_a_citation():
+    source = {"title": "Applications", "url": "https://example.gov/apply",
+              "snippet": "Applications open in 2026.", "label": "OFFICIAL"}
+    result = chat("What are the fees?", "Tuition is 2026 dollars.", [source])
+    assert result["sources"] == []
+    assert "[1]" not in result["answer"]
 
 
 def test_retrieve_puts_library_first(monkeypatch):
@@ -127,7 +128,7 @@ def test_off_topic_library_chunk_is_dropped(monkeypatch):
     assert [c["id"] for c in selected] == ["o"]
 
 
-def test_strong_library_match_skips_live_search(monkeypatch):
+def test_freshness_request_takes_precedence_over_library(monkeypatch):
     import app.retrieval as retrieval
     monkeypatch.setattr(retrieval.llm, "embed", lambda texts: [[0.1] * 8])
     monkeypatch.setattr(retrieval.store, "query_chunks", lambda *a, **k: [
@@ -135,7 +136,7 @@ def test_strong_library_match_skips_live_search(monkeypatch):
          "metadata": {"source_url": "https://y.gov.in/l", "source_type": "library", "fetched_at": 0}},
     ])
     _, needs_live = retrieval.retrieve("polytechnic fees", topic="finance", planner_needs_fresh=True)
-    assert not needs_live
+    assert needs_live
 
 
 def test_alt_query_surfaces_library_fact(monkeypatch):

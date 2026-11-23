@@ -20,6 +20,15 @@ def get_existing_hash(url: str) -> str | None:
     return res["metadatas"][0].get("content_hash") if res and res["metadatas"] else None
 
 
+def refresh_source(url: str, content_hash: str, fetched_at: int, ttl_days: int) -> None:
+    collection = get_collection()
+    where = {"$and": [{"source_url": url}, {"content_hash": content_hash}, {"source_type": "official"}]}
+    ids = collection.get(where=where, include=[])["ids"]
+    if ids:
+        metadata = {"fetched_at": fetched_at, "ttl_days": ttl_days}
+        collection.update(ids=ids, metadatas=[metadata] * len(ids))
+
+
 def delete_by_url(url: str) -> None:
     get_collection().delete(where={"source_url": url})
 

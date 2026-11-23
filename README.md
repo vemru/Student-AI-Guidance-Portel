@@ -13,14 +13,14 @@ seats or scholarships are called out as a scam risk.
 
 Current state:
 
-- 69/69 unit tests passing (`pytest -v`, dev dependency)
+- Tests run offline with mocked providers and a temporary ChromaDB index
 - 61 curated official sources in `config/sources.yaml`, 10 or more countries
   (CA 10, IN 7, US 6, KE 5, NG 5, GB 4, DE 4, global 4, plus single entries)
-- 307 chunks in a local ChromaDB index; retrieval runs on localhost
+- The previous local ChromaDB build contained 307 chunks. Retrieval runs on localhost
   (Ollama embeddings + cosine search), no external API call in that step
 - Two-provider LLM setup: primary chat model plus one failover provider;
   Groq (`openai/gpt-oss-120b`) primary and Gemini (`gemini-3.5-flash-lite`)
-  fallback verified live
+  fallback verified in an earlier setup
 - Serper live web search behind a freshness gate, results date-preserving
 - UI is plain HTML/CSS/JS with self-hosted fonts; profiles and chat history
   live in the browser only, the server stores nothing
@@ -41,7 +41,7 @@ ChromaDB vector index (IN / CA / KE / NG / DE / GB / global chunks)
         |   filter by country code: no filter when unknown,
         |   unfiltered retry when fewer than 3 hits
         |
-        +-- at least 2 strong verified-library hits --> answer from index alone
+        +-- enough relevant, fresh index hits --> answer from index alone
         |
         v
 Serper live search (freshness gate decides: fees, cutoffs, deadlines,
@@ -119,7 +119,7 @@ eval/
   questions.json         30 answer-eval questions (10 dev / 20 held-out)
   retrieval_questions.json 10 retrieval questions for hit@6
   scoring_sheet.md       human grading rubric
-tests/          69 developer tests, LLM and search fully mocked
+tests/          developer tests, external providers mocked
 docs/           report outline, evaluation results, screenshots
 index/          local ChromaDB folder (gitignored, built by ingest.py)
 ```
@@ -176,12 +176,13 @@ The vector index is gitignored, so a fresh clone must build it once:
 
 ```bash
 .venv/bin/python ingest.py --check   # optional: text yield per source
-.venv/bin/python ingest.py           # builds index/ from config/sources.yaml
+.venv/bin/python ingest.py           # index the curated sites
+.venv/bin/python ingest.py --library # index the human-checked facts
 ```
 
 `ingest.py` fetches each listed page once, respects robots.txt, one request
 per second, no link-following, and skips unchanged sources by content hash,
-so re-running it only refreshes what changed.
+so unchanged pages keep their embeddings and get a new check date.
 
 Start the server:
 
@@ -193,12 +194,11 @@ Open http://localhost:8000.
 
 ## 7. Testing and verification
 
-Unit tests (LLM and search are mocked; no provider accounts needed except
-the embedding endpoint used by index-backed tests):
+Tests run without API keys, a running embedding server, or a prebuilt index.
 
 ```bash
 .venv/bin/pip install pytest     # dev-only tool, not a runtime dependency
-.venv/bin/python -m pytest -v    # expected: 69 passed
+.venv/bin/python -m pytest -v
 ```
 
 Offline and dev evaluation harness. The dev split (q01-q10) measures: does

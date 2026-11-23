@@ -43,7 +43,9 @@ def test_parse_planner_json_missing_keys():
 
 
 def test_chat_endpoint_mocked():
-    with patch("app.llm.ask") as mock_ask:
+    with patch("app.llm.ask") as mock_ask, \
+            patch("app.llm.embed", return_value=[]), \
+            patch("app.search.web_search", return_value=[]):
         # First call: planner, second call: counselor answer
         mock_ask.side_effect = [
             '{"profile_update": {"level": "school"}, "topic": "general", "needs_fresh": false, "queries": ["school options"]}',
@@ -80,7 +82,9 @@ def test_chat_endpoint_input_limits():
 
 def test_open_ended_non_engineering_query():
     # Tests that fields like nursing in Canada or culinary arts in France are parsed without constraint
-    with patch("app.llm.ask") as mock_ask:
+    with patch("app.llm.ask") as mock_ask, \
+            patch("app.llm.embed", return_value=[]), \
+            patch("app.search.web_search", return_value=[]):
         mock_ask.side_effect = [
             '{"profile_update": {"country": "Canada", "field": "Nursing", "level": "ug"}, "topic": "admission", "needs_fresh": true, "queries": ["nursing undergraduate programs canada admission"]}',
             "Nursing programs in Canada vary by province. Here are pathways to consider...",
@@ -244,7 +248,7 @@ PLANNER_OK = '{"profile_update": {}, "topic": "general", "needs_fresh": false, "
 ANSWER_OK = "Here are some pathways to consider."
 
 
-def _post_chat(planner_json):
+def _post_chat(planner_json, message="I want to study nursing in Canada.", profile=None):
     with patch("app.llm.ask") as mock_ask, \
             patch("app.retrieval.retrieve") as mock_retrieve, \
             patch("app.search.web_search", return_value=[]):
@@ -252,7 +256,7 @@ def _post_chat(planner_json):
         mock_retrieve.return_value = ([], False)
         resp = client.post(
             "/api/chat",
-            json={"messages": [{"role": "user", "content": "I want to study nursing in Canada."}]},
+            json={"messages": [{"role": "user", "content": message}], "profile": profile},
         )
         assert resp.status_code == 200
         retrievals = list(mock_retrieve.call_args_list)
@@ -286,3 +290,14 @@ def test_profile_country_cap_at_200():
     with pytest.raises(ValidationError):
         Profile(country="a" * 201)
     Profile(country="b" * 200)
+
+
+def test_free_text_location_does_not_default_to_india():
+    _, retrievals = _post_chat(PLANNER_OK, "Study options", {"state": "Ontario", "country": "Ontario"})
+    assert retrievals[0].kwargs["country"] is None
+
+
+def test_answer_uses_and_returns_planner_profile():
+    data, _ = _post_chat('{"profile_update": {"country": "CA", "budget": "5000"}}')
+    assert data["profile"]["country"] == "CA"
+    assert data["profile"]["budget"] == "5000"

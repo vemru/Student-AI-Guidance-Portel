@@ -32,7 +32,8 @@ def test_ranking_priority():
     assert ranked[-1]["label"] == "COMMUNITY"
 
 
-def test_search_caps_and_empty():
+def test_search_caps_and_empty(monkeypatch):
+    monkeypatch.setenv("SEARCH_API_KEY", "test-key")
     assert search.web_search("") == []
     with patch("httpx.post") as mock_post:
         mock_post.return_value.status_code = 200
@@ -48,7 +49,12 @@ def test_search_caps_and_empty():
 
 
 def test_search_failure_falls_back_to_index():
-    with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask:
+    url = "https://example.gov/education"
+    chunk = {"id": "education", "text": "Index guidance", "similarity": 0.9,
+             "metadata": {"source_url": url, "source_type": "official"}}
+    with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask, \
+            patch("app.llm.embed", return_value=[[0.1] * 8]), \
+            patch("app.store.query_chunks", return_value=[chunk]):
         mock_search.side_effect = Exception("Search network error")
         mock_ask.return_value = "Guidance based on index [1]."
 
@@ -58,11 +64,13 @@ def test_search_failure_falls_back_to_index():
         )
         assert resp.status_code == 200
         data = resp.json()
-        assert "Guidance based on index" in data["answer"]
+        assert data["answer"] == "Guidance based on index [1]."
+        assert [source["url"] for source in data["sources"]] == [url]
 
 
 def test_job_outlook_triggers_live_and_preserves_date():
-    with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask:
+    with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask, \
+            patch("app.llm.embed", return_value=[]):
         mock_search.return_value = [{
             "title": "Data Scientist Outlook 2026",
             "url": "https://labour.gov/outlook",
@@ -82,3 +90,23 @@ def test_job_outlook_triggers_live_and_preserves_date():
         assert len(data["sources"]) == 1
         assert data["sources"][0]["date"] == "4 months ago"
         assert data["sources"][0]["label"] == "OFFICIAL"
+
+
+def test_embedding_failure_still_uses_live_search(monkeypatch):
+    monkeypatch.setattr("app.llm.plan", lambda *a: {"search_query": "study options"})
+    monkeypatch.setattr("app.llm.ask", lambda *a, **k: "Guidance [1].")
+    with patch("app.llm.embed", side_effect=RuntimeError("offline")), \
+            patch("app.search.web_search", return_value=[
+                {"title": "Options", "url": "https://example.gov/options", "label": "OFFICIAL"},
+            ]) as live:
+        response = TestClient(app, raise_server_exceptions=False).post(
+            "/api/chat", json={"message": "Study options"})
+    assert response.status_code == 200
+    assert len(response.json()["sources"]) == 1
+    live.assert_called_once()
+
+
+def test_job_ranking_prefers_recent_dates():
+    older = {"label": "OFFICIAL", "date": "3 years ago", "position": 1}
+    newer = {"label": "OFFICIAL", "date": "2 months ago", "position": 2}
+    assert sources.rank_sources([older, newer], prefer_recent=True) == [newer, older]
