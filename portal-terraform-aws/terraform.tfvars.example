@@ -1,0 +1,10 @@
+# Example Terraform variable values for Student AI Guidance Portal on AWS
+
+aws_region         = "ap-south-1"
+project_name       = "student-ai-portal"
+environment        = "prod"
+vpc_cidr           = "10.0.0.0/16"
+instance_type      = "t3.micro"
+enable_nat_gateway = false
+ssh_allowed_cidr   = "203.0.113.10/32"
+portal_repo_url    = "https://github.com/vemru/Student-AI-Guidance-Portel.git"

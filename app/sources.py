@@ -29,9 +29,45 @@ def _get_yaml_domains() -> set[str]:
 
 def get_domain(url: str) -> str:
     try:
-        return re.sub(r"^www\.", "", urlparse(url).netloc.lower())
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or parsed.username is not None:
+            return ""
+        return re.sub(r"^www\.", "", parsed.hostname or "")
     except Exception:
         return ""
+
+
+COUNTRY_NAMES = {
+    "australia": "AU", "canada": "CA", "germany": "DE", "india": "IN",
+    "ireland": "IE", "japan": "JP", "kenya": "KE", "new zealand": "NZ",
+    "nigeria": "NG", "philippines": "PH", "south africa": "ZA",
+    "united kingdom": "GB", "united states": "US", "united states of america": "US",
+    "usa": "US", "uk": "GB", "u.s.": "US", "u.k.": "GB", "global": "GLOBAL",
+}
+
+
+def country_code(value: str | None) -> str | None:
+    name = value.strip().lower() if isinstance(value, str) else ""
+    if name in COUNTRY_NAMES:
+        return COUNTRY_NAMES[name]
+    if re.fullmatch(r"[a-z]{2}", name):
+        return name.upper()
+    return None
+
+
+def source_region(url: str, title: str = "", metadata_region: str | None = None) -> str | None:
+    region = country_code(metadata_region)
+    if region:
+        return region
+    domain = get_domain(url)
+    suffix = domain.rsplit(".", 1)[-1]
+    if suffix in ("gov", "mil"):
+        return "US"
+    if "." in domain and re.fullmatch(r"[a-z]{2}", suffix):
+        return country_code(suffix)
+    matches = {code for name, code in COUNTRY_NAMES.items()
+               if len(name) > 3 and code != "GLOBAL" and re.search(r"\b" + re.escape(name) + r"\b", title, re.I)}
+    return matches.pop() if len(matches) == 1 else None
 
 
 def is_blocked(url: str) -> bool:

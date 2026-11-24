@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from app.models import ChatRequest, ChatResponse, Source, StudentProfile, Profile
 from app.prompts import PLANNER_SYSTEM_PROMPT, build_counselor_prompt, extract_profile_updates, format_counseling_plan
 from app.retrieval import build_contextual_query
-from app.sources import country_code, source_region
+from app.sources import country_code, is_blocked, label_source, source_region
 import app.llm as llm
 import app.retrieval as retrieval
 import app.search as search
@@ -52,9 +52,6 @@ def align_inline_citations(answer: str, cand_pos: dict[int, int]) -> str:
 
 ADVICE_RE = re.compile(r"should (i|we)|\bwhat\b|\bwhich\b|\bwhy\b|better than|is it worth|worth it", re.I)
 DATA_QUERY_RE = re.compile(r"\b(fees?|cutoffs?|compare|comparison|rankings?|ranks?|list|seats?|table)\b", re.I)
-CAREER_HINT_RE = re.compile(
-    r"\b(jobs?|careers?|salar(?:y|ies)|apprentices?hips?|placements?|hiring)\b", re.I)
-
 WORD_LIMIT = 150
 
 
@@ -111,10 +108,10 @@ def strip_tables(answer: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 
 
-def filter_live_results(results: list[dict], career_query: bool) -> list[dict]:
-    # Facts need official sources; career blogs are context only; community posts never.
-    allowed = {"OFFICIAL", "OTHER"} if career_query else {"OFFICIAL"}
-    return [r for r in results if r.get("label", "OTHER") in allowed]
+def filter_live_results(results: list[dict]) -> list[dict]:
+    return [dict(result, label="OFFICIAL") for result in results
+            if label_source(result.get("url", "")) == "OFFICIAL"
+            and not is_blocked(result["url"])]
 
 
 app = FastAPI(title="Student AI Guidance Portal")
@@ -191,9 +188,9 @@ def chat(req: ChatRequest):
         verified = [c for c in chunks if c["metadata"].get("source_type") == "library"
                     and c.get("similarity", 0) >= 0.62]
         strong_local = sum(c.get("similarity", 0) >= 0.40 for c in chunks)
-        if len(verified) >= 2 and not market_query and breadth != "broad":
+        if len(verified) >= 2 and not needs_fresh and not market_query and breadth != "broad":
             chunks, needs_live = verified, False
-        elif market_query or strong_local < 2:
+        elif needs_fresh or market_query or strong_local < 2:
             needs_live = True
 
     live_results = []
@@ -209,9 +206,7 @@ def chat(req: ChatRequest):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             live_results = search.merge_results(list(pool.map(_search, qs)))
-        live_results = filter_live_results(
-            live_results,
-            career_query=bool(market_query) and bool(CAREER_HINT_RE.search(user_msg)))
+        live_results = filter_live_results(live_results)
     live_results = [r for r in live_results if country and source_region(
         r.get("url", ""), r.get("title", ""), r.get("region")) == country]
 

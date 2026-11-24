@@ -1,6 +1,6 @@
 # Image Credits
 
-All images below are served locally only (no hotlinking, no CDN). Source:
+The archived textile images below are served locally only (no hotlinking, no CDN). Source:
 The Metropolitan Museum of Art Open Access collection, retrieved via the
 Met Collection API. Every object was checked for `isPublicDomain: true` and a
 non-empty `primaryImageSmall` before use.
@@ -13,3 +13,5 @@ non-empty `primaryImageSmall` before use.
 | avatar-1.webp | Textile fragment with floral pattern | 70997 | https://www.metmuseum.org/art/collection/search/70997 | Creative Commons Zero (The Met Open Access) |
 | avatar-2.webp | Textile Fragment | 445264 | https://www.metmuseum.org/art/collection/search/445264 | Creative Commons Zero (The Met Open Access) |
 | avatar-3.webp | Textile with floral medallion | 39595 | https://www.metmuseum.org/art/collection/search/39595 | Creative Commons Zero (The Met Open Access) |
+
+The book icon and home illustration are original to the portal.

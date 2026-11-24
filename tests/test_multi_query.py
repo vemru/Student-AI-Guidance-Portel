@@ -1,11 +1,23 @@
 from app.llm import parse_planner_json
+
+
+def test_planner_accepts_only_known_missing_info_and_keeps_legacy_query():
+    result = parse_planner_json(
+        '{"question_breadth":"broad","missing_info":["location","location",{},'
+        '"unknown","interests","budget"],"search_query":"","market_query":"",'
+        '"queries":["admissions guide"]}'
+    )
+    assert result["question_breadth"] == "broad"
+    assert result["missing_info"] == ["location", "interests"]
+    assert result["queries"] == ["admissions guide"]
+    assert not result["skip_retrieval"]
 import app.main as main
 import app.search as search
 
 CHUNK = {"id": "c1", "text": "local chunk", "similarity": 0.9,
          "metadata": {"source_type": "official", "source_url": "https://a.gov.in/x",
                       "title": "Local", "fetched_at": 0}}
-DUP = {"title": "Dup", "url": "https://example.com/a/", "snippet": "same", "label": "OFFICIAL"}
+DUP = {"title": "Dup", "url": "https://example.gov.in/a/", "snippet": "same", "label": "OFFICIAL", "region": "IN"}
 
 
 def _run(monkeypatch, plan, chunks, search_fn, answer="Answer [1]."):
@@ -15,7 +27,7 @@ def _run(monkeypatch, plan, chunks, search_fn, answer="Answer [1]."):
     monkeypatch.setattr(main.llm, "ask", lambda *a, **k: answer)
     monkeypatch.setattr(main, "build_counselor_prompt", lambda profile, context_text="": context_text)
     req = main.ChatRequest(messages=[{"role": "user", "content": "final year electrical diploma, what next?"}],
-                           profile=None)
+                           profile=main.StudentProfile(country="IN"))
     return main.chat(req)
 
 
@@ -43,12 +55,12 @@ def test_market_query_forces_live_search_with_two_strong_chunks(monkeypatch):
         calls.append(q)
         if q == "q1":
             return [DUP]
-        return [dict(DUP, url="https://example.com/a"), dict(DUP, url="https://example.com/b")]
+        return [dict(DUP, url="https://example.gov.in/a"), dict(DUP, url="https://example.gov.in/b")]
 
     resp = _run(monkeypatch, plan, [CHUNK, second], fake_search, answer="Answer [1] and [2].")
     assert calls == ["q1", "q2"]
     urls = [s.url for s in resp.sources]
-    assert urls == ["https://example.com/a/", "https://example.com/b"]
+    assert urls == ["https://example.gov.in/a/", "https://example.gov.in/b"]
 
 
 def test_one_search_failure_does_not_kill_the_other(monkeypatch):
@@ -115,9 +127,13 @@ def test_unasked_diploma_advice_is_dropped():
 
 
 def test_live_source_tiers():
-    rows = [{"label": "OFFICIAL"}, {"label": "OTHER"}, {"label": "COMMUNITY"}]
-    assert [r["label"] for r in main.filter_live_results(rows, career_query=False)] == ["OFFICIAL"]
-    assert [r["label"] for r in main.filter_live_results(rows, career_query=True)] == ["OFFICIAL", "OTHER"]
+    rows = [
+        {"url": "https://www.bls.gov/outlook", "label": "OTHER"},
+        {"url": "https://bls.gov.example.com/outlook", "label": "OFFICIAL"},
+        {"url": "https://random-careers.example/outlook", "label": "OTHER"},
+        {"url": "https://reddit.com/r/careers", "label": "COMMUNITY"},
+    ]
+    assert main.filter_live_results(rows) == [dict(rows[0], label="OFFICIAL")]
 
 
 def test_eligibility_assertions_are_softened():
@@ -135,3 +151,21 @@ def test_merge_results_normalizes_before_dedupe():
                                    [{"url": "https://example.com/a"}]])
     assert len(merged) == 1
     assert search.merge_results([[{"url": ""}], [{"url": ""}]]) == []
+
+
+def test_fresh_lookup_searches_even_with_strong_library_matches(monkeypatch):
+    plan = {"profile_update": {}, "topic": "admission", "needs_fresh": True,
+            "queries": ["official entry requirements"], "search_query": "official entry requirements",
+            "market_query": "", "question_breadth": "specific"}
+    first = dict(CHUNK, similarity=0.9,
+                 metadata=dict(CHUNK["metadata"], source_type="library"))
+    second = dict(first, id="c2",
+                  metadata=dict(first["metadata"], source_url="https://b.gov.in/y"))
+    calls = []
+
+    def fake_search(query, **kwargs):
+        calls.append(query)
+        return [DUP]
+
+    _run(monkeypatch, plan, [first, second], fake_search)
+    assert calls == ["official entry requirements"]

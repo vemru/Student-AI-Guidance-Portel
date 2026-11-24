@@ -51,6 +51,7 @@ const DEFAULT_PROFILE = {
 
 let conversationHistory = [];
 let currentChatId = null;
+let pendingChatId = null;
 let chatStarted = false;
 let userScrolledUp = false;
 let currentExchangeEl = null;
@@ -108,7 +109,7 @@ if (messagesEl) {
 }
 
 // Bot avatar (decorative circle crop)
-const BOT_AVATAR = '<img class="bot-avatar-img" src="/static/img/avatar-2.webp" alt="" width="32" height="32">';
+const BOT_AVATAR = '<img class="bot-avatar-img" src="/static/img/guidance-book.svg" alt="" width="32" height="32">';
 
 // ---- Profile Management ----
 
@@ -278,11 +279,15 @@ function openProfile() {
   if (profilePanel && profileBackdrop) {
     profilePanel.classList.add("panel-open");
     profileBackdrop.classList.add("backdrop-open");
+    profileToggleBtn?.setAttribute("aria-expanded", "true");
+    closeProfileBtn?.focus();
   }
 }
 
 function closeProfile() {
   if (profilePanel && profileBackdrop) {
+    if (profilePanel.contains(document.activeElement)) profileToggleBtn?.focus();
+    profileToggleBtn?.setAttribute("aria-expanded", "false");
     profilePanel.classList.remove("panel-open");
     profileBackdrop.classList.remove("backdrop-open");
   }
@@ -297,17 +302,26 @@ function openSidebar() {
   if (sidebar && sidebarBackdrop) {
     sidebar.classList.add("sidebar-open");
     sidebarBackdrop.classList.add("backdrop-open");
+    sidebarToggleBtn?.setAttribute("aria-expanded", "true");
+    newChatBtn?.focus();
   }
 }
 
 function closeSidebar() {
   if (sidebar && sidebarBackdrop) {
+    if (sidebar.classList.contains("sidebar-open") && sidebar.contains(document.activeElement)) {
+      sidebarToggleBtn?.focus();
+    }
+    sidebarToggleBtn?.setAttribute("aria-expanded", "false");
     sidebar.classList.remove("sidebar-open");
     sidebarBackdrop.classList.remove("backdrop-open");
   }
 }
 
-if (sidebarToggleBtn) sidebarToggleBtn.addEventListener("click", openSidebar);
+if (sidebarToggleBtn) sidebarToggleBtn.addEventListener("click", () => {
+  if (sidebar?.classList.contains("sidebar-open")) closeSidebar();
+  else openSidebar();
+});
 if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeSidebar);
 
 // Close modals on Esc key
@@ -605,12 +619,12 @@ function appendMessage(role, text, sources, animate = true) {
 
     let sourcesDiv = null;
     if (sources && sources.length > 0) {
-      sourcesDiv = document.createElement("div");
+      sourcesDiv = document.createElement("details");
       sourcesDiv.className = "sources-container";
 
-      const titleEl = document.createElement("div");
+      const titleEl = document.createElement("summary");
       titleEl.className = "sources-title";
-      titleEl.textContent = "Sources";
+      titleEl.textContent = "Sources (" + sources.length + ")";
       sourcesDiv.appendChild(titleEl);
 
       sources.forEach((s, idx) => {
@@ -652,17 +666,50 @@ function appendMessage(role, text, sources, animate = true) {
         sourcesDiv.appendChild(itemEl);
       });
 
-      railCol.appendChild(sourcesDiv);
+      bubbleDiv.appendChild(sourcesDiv);
+      sourcesDiv.addEventListener("mouseenter", () => {
+        if (window.matchMedia("(hover: hover)").matches) sourcesDiv.open = true;
+      });
+      sourcesDiv.addEventListener("mouseleave", () => {
+        if (window.matchMedia("(hover: hover)").matches &&
+            !sourcesDiv.contains(document.activeElement)) sourcesDiv.open = false;
+      });
+      sourcesDiv.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          sourcesDiv.open = false;
+          titleEl.focus();
+        }
+      });
 
       // Connect hover highlight from citation pills in answer card to matching source row
       body.querySelectorAll(".citation-pill").forEach((pill) => {
         const num = pill.getAttribute("data-cite");
+        pill.tabIndex = 0;
+        pill.setAttribute("role", "button");
+        pill.setAttribute("aria-label", "Show source " + num);
+        const showSource = () => {
+          sourcesDiv.open = true;
+          sourcesDiv.querySelectorAll(".source-item-active").forEach(item => item.classList.remove("source-item-active"));
+          const item = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
+          if (item) item.classList.add("source-item-active");
+        };
+        pill.addEventListener("click", showSource);
         pill.addEventListener("mouseenter", () => {
-          const match = railCol.querySelector(`.source-item[data-source-id="${num}"]`);
+          if (window.matchMedia("(hover: hover)").matches) showSource();
+        });
+        pill.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            showSource();
+            titleEl.focus();
+          }
+        });
+        pill.addEventListener("mouseenter", () => {
+          const match = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
           if (match) match.classList.add("source-item-active");
         });
         pill.addEventListener("mouseleave", () => {
-          const match = railCol.querySelector(`.source-item[data-source-id="${num}"]`);
+          const match = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
           if (match) match.classList.remove("source-item-active");
         });
       });
@@ -778,8 +825,10 @@ function renderHistory() {
       item.classList.add("active");
     }
 
-    const textWrap = document.createElement("div");
+    const textWrap = document.createElement("button");
+    textWrap.type = "button";
     textWrap.className = "recent-chat-text";
+    if (chat.id === currentChatId) textWrap.setAttribute("aria-current", "true");
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "recent-chat-title";
@@ -805,7 +854,7 @@ function renderHistory() {
     });
     item.appendChild(delBtn);
 
-    item.addEventListener("click", () => {
+    textWrap.addEventListener("click", () => {
       openChat(chat.id);
       closeSidebar();
     });
@@ -815,6 +864,7 @@ function renderHistory() {
 }
 
 function openChat(id) {
+  if (id === currentChatId) return;
   const chats = loadChats();
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
@@ -825,6 +875,7 @@ function openChat(id) {
   const inner = getChatInner();
   inner.innerHTML = "";
   activateChat();
+  setStatus("");
 
   if (chat.profile) {
     updateProfileUI(chat.profile, false);
@@ -835,10 +886,11 @@ function openChat(id) {
     chat.messages.forEach((m) => {
       appendMessage(m.role, m.text, m.sources, false);
       const apiRole = m.role === "user" ? "user" : "assistant";
-      conversationHistory.push({ role: apiRole, content: m.text });
+      conversationHistory.push({ role: apiRole, content: m.text, sources: m.sources });
     });
   }
 
+  if (pendingChatId === id) showThinkingIndicator();
   renderHistory();
 }
 
@@ -847,6 +899,7 @@ function deleteChat(id) {
     let chats = loadChats();
     chats = chats.filter((c) => c.id !== id);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+    if (pendingChatId === id) pendingChatId = null;
 
     if (currentChatId === id) {
       startNewChat();
@@ -879,8 +932,25 @@ if (newChatBtn) {
 
 // ---- Send Message & Backend Communication ----
 
+function saveConversation(id, messages, profile) {
+  const existing = loadChats().find((chat) => chat.id === id);
+  const firstUser = messages.find((message) => message.role === "user");
+  saveChat({
+    id,
+    title: existing?.title || firstUser?.content || "Guidance Chat",
+    updatedAt: Date.now(),
+    messages: messages.map(({ role, content, sources }) => ({
+      role: role === "user" ? "user" : "bot",
+      text: content,
+      sources,
+    })),
+    profile,
+  });
+}
+
 async function sendMessage(e) {
   if (e) e.preventDefault();
+  if (sendBtn.disabled) return;
   const text = chatInput.value.trim();
   if (!text) return;
 
@@ -894,16 +964,16 @@ async function sendMessage(e) {
   appendMessage("user", text);
   conversationHistory.push({ role: "user", content: text });
 
-  // Limit conversation history to last 20 messages
-  if (conversationHistory.length > 20) {
-    conversationHistory = conversationHistory.slice(conversationHistory.length - 20);
-  }
-
-  showThinkingIndicator();
+  const requestChatId = currentChatId;
+  const requestHistory = [...conversationHistory];
+  const currentProfileSnapshot = getProfile();
+  pendingChatId = requestChatId;
   sendBtn.disabled = true;
+  setStatus("");
+  showThinkingIndicator();
+  saveConversation(requestChatId, requestHistory, currentProfileSnapshot);
 
   try {
-    const currentProfileSnapshot = getProfile();
     const profilePayload = {
       ...currentProfileSnapshot,
       country: currentProfileSnapshot.state || currentProfileSnapshot.country || null,
@@ -912,8 +982,7 @@ async function sendMessage(e) {
 
     const payload = {
       message: text,
-      history: conversationHistory,
-      messages: conversationHistory,
+      messages: requestHistory.slice(-20).map(({ role, content }) => ({ role, content })),
       profile: profilePayload,
     };
 
@@ -938,11 +1007,17 @@ async function sendMessage(e) {
     }
 
     const data = await res.json();
+    if (pendingChatId !== requestChatId) return;
+    requestHistory.push({ role: "assistant", content: data.answer, sources: data.sources });
+    if (currentChatId !== requestChatId) {
+      saveConversation(requestChatId, requestHistory, currentProfileSnapshot);
+      return;
+    }
+    conversationHistory = requestHistory;
     removeThinkingIndicator();
     setStatus("");
 
     appendMessage("bot", data.answer, data.sources, true);
-    conversationHistory.push({ role: "assistant", content: data.answer });
 
     const returnedProfile = data.profile || data.profile_update;
     const autoUpdatedFields = Array.isArray(data.auto_updated_fields)
@@ -966,31 +1041,18 @@ async function sendMessage(e) {
       renderProfilePills(autoUpdatedFields);
     }
 
-    // Save chat to localStorage after completed answer
-    const chats = loadChats();
-    const existing = chats.find((c) => c.id === currentChatId);
-    const firstUserMsg = conversationHistory.find((m) => m.role === "user");
-    const title = (firstUserMsg ? firstUserMsg.content.trim() : "Guidance Chat");
-
-    const chatData = {
-      id: currentChatId,
-      title: (existing && existing.title) || title,
-      updatedAt: Date.now(),
-      messages: conversationHistory.map((m) => ({
-        role: m.role === "user" ? "user" : "bot",
-        text: m.content,
-        sources: m.role === "assistant" ? data.sources : undefined,
-      })),
-      profile: getProfile(),
-    };
-
-    saveChat(chatData);
+    saveConversation(requestChatId, requestHistory, getProfile());
   } catch (err) {
-    removeThinkingIndicator();
-    setStatus(`Error: ${err.message}. Please try again.`, true);
+    if (currentChatId === requestChatId) {
+      removeThinkingIndicator();
+      setStatus(err.message || "Could not send the message. Please try again.", true);
+    }
   } finally {
+    pendingChatId = null;
     sendBtn.disabled = false;
-    chatInput.focus();
+    if (currentChatId === requestChatId && document.activeElement === document.body) {
+      chatInput.focus();
+    }
   }
 }
 
@@ -998,7 +1060,7 @@ if (chatForm) chatForm.addEventListener("submit", sendMessage);
 
 if (chatInput) {
   chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       sendMessage();
     }
@@ -1328,3 +1390,12 @@ Schedule an appointment with an academic advisor and prepare your official trans
   }, 350);
 });
 
+
+const themeToggle = document.getElementById("theme-toggle");
+themeToggle.setAttribute("aria-pressed", String(document.documentElement.dataset.theme === "dark"));
+themeToggle.addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
+  try { localStorage.setItem("portal-theme", theme); } catch {}
+});

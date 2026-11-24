@@ -3,6 +3,7 @@ import time
 from typing import Any, Optional
 import app.llm as llm
 import app.store as store
+from app.sources import source_region
 
 
 def build_contextual_query(query: str, profile: Any = None) -> str:
@@ -175,33 +176,34 @@ def build_numbered_context(chunks: list[dict], live_results: list[dict] | None =
     rest = [c for c in chunks if c.get("metadata", {}).get("source_type") != "library"]
     lines, sources, seen_urls = [], [], set()
 
-    def add(title: str, url: str, snippet: str, date_str: str, label: str, body: str) -> bool:
+    def add(title: str, url: str, snippet: str, date_str: str, label: str, body: str, country: str | None = None) -> bool:
         key = url.rstrip("/")
         if not url or key in seen_urls:
             return False
         seen_urls.add(key)
         idx = len(sources) + 1
+        region = source_region(url, title, country)
         sources.append({"id": f"s{idx}", "title": title, "url": url,
-                        "snippet": snippet, "date": date_str, "label": label})
-        lines.append(f"[{idx}] {title} ({label}, published {date_str}, {url}):\n{body}\n")
+                        "snippet": snippet, "date": date_str, "label": label, "region": region})
+        lines.append(f"[{idx}] {title} ({label}, region {region or 'unknown'}, published {date_str}, {url}):\n{body}\n")
         return len(sources) >= max_sources
 
     for c in lib:
         meta = c.get("metadata", {})
         if add(meta.get("title", "Verified Fact")[:200], meta.get("source_url", ""),
-               c.get("text", "")[:250], _date(meta), SOURCE_LABELS["library"], c.get("text", "")):
+               c.get("text", "")[:250], _date(meta), SOURCE_LABELS["library"], c.get("text", ""), meta.get("country")):
             return "\n".join(lines), sources
 
     for item in (live_results or []):
         if add(item.get("title", "Web Source")[:200], item.get("url", ""), item.get("snippet", "")[:400],
-               item.get("date") or "Recent", item.get("label", "OTHER"), item.get("snippet", "")[:400]):
+               item.get("date") or "Recent", item.get("label", "OTHER"), item.get("snippet", "")[:400], item.get("region")):
             return "\n".join(lines), sources
 
     for c in rest:
         meta = c.get("metadata", {})
         if add(meta.get("title", "Official Source")[:200], meta.get("source_url", ""),
                c.get("text", "")[:250], _date(meta),
-               SOURCE_LABELS.get(meta.get("source_type", "official"), "OTHER"), c.get("text", "")):
+               SOURCE_LABELS.get(meta.get("source_type", "official"), "OTHER"), c.get("text", ""), meta.get("country")):
             break
 
     return "\n".join(lines), sources

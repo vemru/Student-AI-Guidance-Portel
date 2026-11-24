@@ -18,10 +18,11 @@ Order matters: **database first, live search second.** Two LLM calls per message
 
 ### Planner (step 1)
 - Input: the last ~4 messages + the current profile. Output JSON only:
-  `{"profile_update": {...}, "topic": "...", "needs_fresh": true/false, "queries": ["...", "..."]}`
+  `{"profile_update": {...}, "question_breadth": "broad|specific", "missing_info": [], "topic": "...", "needs_fresh": true/false, "search_query": "...", "market_query": "..."}`
+- Breadth and up to two relevant unknowns guide the counselor's choice between an options map and a focused answer.
 - `profile_update` picks up anything new the student said (country, level, field, marks, budget, goal, language). It also tells us the country for filtering.
 - `queries`: 1–3 short search queries written the way the official sites would phrase them (target country's language if helpful, include country, level, field and the current year). This solves raw Hindi/Gujarati chat text making bad search queries.
-- Parsing (`llm.py`, one small helper): ask for JSON, strip ``` fences, take the first `{...}`, `json.loads`. If it fails, retry once. If it still fails, **fallback with no LLM**: `queries = [country + level + field + last user message (cut to 200 chars)]`, `profile_update = {}`. Never crash because of bad JSON.
+- Parsing (`llm.py`): strip fences and parse the JSON. After a failed parse, retry once. If the planner still fails, send the chat to the counselor without retrieval or profile updates.
 - Only the planner returns JSON. The final answer is **plain text** with `[n]` markers, so a weak or free model can't break it by wrapping JSON in backticks.
 
 ## 2. Repo structure

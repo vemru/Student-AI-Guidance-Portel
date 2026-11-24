@@ -56,9 +56,9 @@ Vanilla JS UI: markdown rendering, citation pills, side sources rail,
         profile synced to localStorage (never merged with chat history)
 ```
 
-Two LLM calls per message. Planner JSON is parsed defensively with a
-no-LLM fallback, so a broken model response degrades to a plain query
-instead of a crash.
+The normal flow uses one planner call and one counselor call. If the
+planner fails after a retry, the counselor answers without retrieved
+sources or inferred profile updates.
 
 ## 2. Trust badges
 

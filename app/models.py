@@ -77,6 +77,7 @@ class ChatRequest(BaseModel):
 
 class Source(BaseModel):
     id: str; title: str; url: str
+    region: Optional[str] = None
     snippet: str = ""; date: Optional[str] = None; label: str = "OFFICIAL"
 
 

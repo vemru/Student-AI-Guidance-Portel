@@ -139,7 +139,7 @@ def _fake_openai(primary_effects, fb_effects=None):
                 choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=effect))])
         return create
 
-    def factory(base_url=None, api_key=None):
+    def factory(base_url=None, api_key=None, max_retries=None):
         if base_url == FB_URL:
             effects, calls = fb_effects, f_calls
         else:
@@ -157,6 +157,10 @@ _RATE_LIMIT = openai.RateLimitError(
 _AUTH = openai.AuthenticationError(
     message="model config rejected the key",
     response=httpx.Response(401, request=httpx.Request("POST", "http://primary.local/v1")),
+    body=None)
+_BAD_REQUEST = openai.BadRequestError(
+    message="malformed request payload",
+    response=httpx.Response(400, request=httpx.Request("POST", "http://primary.local/v1")),
     body=None)
 _CONN = openai.APIConnectionError(
     request=httpx.Request("POST", "http://fb.local/v1"))
@@ -181,14 +185,28 @@ def test_ask_falls_back_once_and_uses_fallback_model(capsys):
     assert err.count("primary LLM failed (429), using fallback") == 1
 
 
-def test_ask_surfaces_configuration_4xx_without_fallback(capsys):
-    assert not llm._is_provider_failure(_AUTH)
-    factory, p_calls, f_calls = _fake_openai([_AUTH], ["never reached"])
+def test_ask_falls_back_when_primary_key_is_rejected(capsys):
+    assert llm._is_provider_failure(_AUTH)
+    factory, p_calls, f_calls = _fake_openai([_AUTH], ["fallback answer"])
     with patch.object(llm, "OpenAI", factory), \
          patch.object(llm, "LLM_FALLBACK_BASE_URL", FB_URL), \
          patch.object(llm, "LLM_FALLBACK_API_KEY", "sk-fallback-secret"), \
          patch.object(llm, "LLM_FALLBACK_MODEL", "fb-model-xyz"):
-        with pytest.raises(openai.AuthenticationError):
+        out = llm.ask([{"role": "user", "content": "hi"}])
+
+    assert out == "fallback answer"
+    assert len(p_calls) == 1 and len(f_calls) == 1
+    assert "primary LLM failed (401), using fallback" in capsys.readouterr().err
+
+
+def test_ask_surfaces_malformed_request_without_fallback(capsys):
+    assert not llm._is_provider_failure(_BAD_REQUEST)
+    factory, p_calls, f_calls = _fake_openai([_BAD_REQUEST], ["never reached"])
+    with patch.object(llm, "OpenAI", factory), \
+         patch.object(llm, "LLM_FALLBACK_BASE_URL", FB_URL), \
+         patch.object(llm, "LLM_FALLBACK_API_KEY", "sk-fallback-secret"), \
+         patch.object(llm, "LLM_FALLBACK_MODEL", "fb-model-xyz"):
+        with pytest.raises(openai.BadRequestError):
             llm.ask([{"role": "user", "content": "hi"}])
     assert f_calls == []
     assert "using fallback" not in capsys.readouterr().err
@@ -267,11 +285,11 @@ def test_profile_update_merge_drops_and_trims():
     assert data["profile_update"] == {"level": "12th", "marks": "x" * 200}
 
 
-def test_country_free_text_means_no_filter():
+def test_country_name_is_normalized_for_retrieval():
     data, retrievals = _post_chat(
         '{"profile_update": {"country": "Canada"}, "topic": "admission", "needs_fresh": false, "queries": []}')
     assert data["profile_update"]["country"] == "Canada"
-    assert all(c.kwargs["country"] is None for c in retrievals)
+    assert all(c.kwargs["country"] == "CA" for c in retrievals)
 
 
 def test_country_two_letter_code_filters():
@@ -286,3 +304,18 @@ def test_profile_country_cap_at_200():
     with pytest.raises(ValidationError):
         Profile(country="a" * 201)
     Profile(country="b" * 200)
+
+def test_retry_503_uses_three_delays_and_stops(capsys):
+    unavailable = openai.InternalServerError(
+        message="high demand",
+        response=httpx.Response(503, request=httpx.Request("POST", "http://primary.local/v1")),
+        body=None,
+    )
+    with patch.object(llm, "_complete", side_effect=unavailable) as complete, \
+         patch.object(llm.time, "sleep") as sleep:
+        with pytest.raises(openai.InternalServerError):
+            llm._complete_with_retry(None, "test", [], 0, "primary")
+
+    assert complete.call_count == 4
+    assert [call.args[0] for call in sleep.call_args_list] == [2, 5, 10]
+    assert "503 on attempt 4/4" in capsys.readouterr().err

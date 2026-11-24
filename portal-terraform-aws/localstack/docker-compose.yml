@@ -1,0 +1,11 @@
+services:
+  localstack:
+    container_name: localstack-portal
+    image: docker.io/localstack/localstack:4.4.0
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      - SERVICES=ec2,s3,iam,cloudwatch,logs,sts
+      - AWS_DEFAULT_REGION=ap-south-1
+      - DOCKER_HOST=unix:///var/run/docker.sock
+    restart: unless-stopped

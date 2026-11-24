@@ -42,7 +42,8 @@ def test_search_caps_and_empty():
                 for i in range(10)
             ]
         }
-        res = search.web_search("test query", num_results=5)
+        res = search.web_search("test query", num_results=5, country="IN")
+        assert mock_post.call_args.kwargs["json"]["gl"] == "in"
         assert len(res) == 10
         assert res[0]["label"] == "OFFICIAL"
 
@@ -65,17 +66,21 @@ def test_job_outlook_triggers_live_and_preserves_date():
     with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask:
         mock_search.return_value = [{
             "title": "Data Scientist Outlook 2026",
-            "url": "https://labour.gov/outlook",
+            "url": "https://labour.gov.in/outlook",
             "snippet": "Demand grows 15% with emphasis on ML.",
             "date": "4 months ago",
             "position": 1,
             "label": "OFFICIAL",
         }]
-        mock_ask.return_value = "Data science job outlook is positive with 15% demand [1]."
+        mock_ask.side_effect = [
+            '{"question_breadth":"specific","topic":"job_outlook","needs_fresh":true,'
+            '"search_query":"data science outlook","market_query":"data scientist demand"}',
+            "Data science job outlook is positive with 15% demand [1].",
+        ]
 
         resp = client.post(
             "/api/chat",
-            json={"messages": [{"role": "user", "content": "Will I get a job if I study data science? What is the job outlook?"}]},
+            json={"profile": {"country": "IN"}, "messages": [{"role": "user", "content": "Will I get a job if I study data science? What is the job outlook?"}]},
         )
         assert resp.status_code == 200
         data = resp.json()

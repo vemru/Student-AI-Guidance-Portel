@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sys
+import time
 from dotenv import load_dotenv
 from openai import APIConnectionError, OpenAI
 
@@ -20,7 +21,7 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "embeddinggemma:300m")
 
 
 def get_llm_client() -> OpenAI:
-    return OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "dummy")
+    return OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "dummy", max_retries=0)
 
 
 def get_embed_client() -> OpenAI:
@@ -30,7 +31,7 @@ def get_embed_client() -> OpenAI:
 def get_fallback_client() -> OpenAI | None:
     if not (LLM_FALLBACK_BASE_URL and LLM_FALLBACK_API_KEY and LLM_FALLBACK_MODEL):
         return None
-    return OpenAI(base_url=LLM_FALLBACK_BASE_URL, api_key=LLM_FALLBACK_API_KEY)
+    return OpenAI(base_url=LLM_FALLBACK_BASE_URL, api_key=LLM_FALLBACK_API_KEY, max_retries=0)
 
 
 def _complete(client: OpenAI, model_name: str, payload: list, temperature: float) -> str:
@@ -41,17 +42,32 @@ def _complete(client: OpenAI, model_name: str, payload: list, temperature: float
     return resp.choices[0].message.content or ""
 
 
+def _complete_with_retry(client, model, payload, temperature, provider):
+    delays = (2, 5, 10)
+    for attempt in range(1, len(delays) + 2):
+        try:
+            return _complete(client, model, payload, temperature)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) != 503:
+                raise
+            print(f"{provider} LLM returned 503 on attempt {attempt}/{len(delays) + 1}",
+                  file=sys.stderr)
+            if attempt > len(delays):
+                raise
+            time.sleep(delays[attempt - 1])
+
+
 def _is_provider_failure(exc: BaseException) -> bool:
     if isinstance(exc, APIConnectionError):
         return True
     code = getattr(exc, "status_code", None)
-    return (code in (402, 429) or code >= 500) if isinstance(code, int) else isinstance(exc, RuntimeError)
+    return (code in (401, 402, 403, 404, 429) or code >= 500) if isinstance(code, int) else isinstance(exc, RuntimeError)
 
 
 def ask(messages: list[dict], model: str | None = None, system: str | None = None, temperature: float = 0.5) -> str:
     payload = ([{"role": "system", "content": system}] if system else []) + messages
     try:
-        return _complete(get_llm_client(), model or LLM_MODEL, payload, temperature)
+        return _complete_with_retry(get_llm_client(), model or LLM_MODEL, payload, temperature, "primary")
     except Exception as primary:
         fb_client = get_fallback_client()
         if not _is_provider_failure(primary) or fb_client is None:
@@ -60,7 +76,7 @@ def ask(messages: list[dict], model: str | None = None, system: str | None = Non
         print(f"primary LLM failed ({code if isinstance(code, int) else type(primary).__name__}), using fallback",
               file=sys.stderr)
         try:
-            return _complete(fb_client, LLM_FALLBACK_MODEL, payload, temperature)
+            return _complete_with_retry(fb_client, LLM_FALLBACK_MODEL, payload, temperature, "fallback")
         except Exception as fb:
             raise RuntimeError(f"primary failed ({primary}); fallback failed ({fb})") from fb
 
@@ -75,29 +91,47 @@ def clean_json_str(raw: str) -> str:
 
 def _fallback_plan(fallback_query: str) -> dict:
     q = fallback_query.strip()
-    return {"profile_update": {}, "topic": "general", "needs_fresh": True,
+    return {"profile_update": {}, "topic": "general", "needs_fresh": True, "invalid": True,
             "queries": [q] if q else [], "search_query": q, "market_query": ""}
 
 
 def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
     try:
         data = json.loads(clean_json_str(raw))
-        if isinstance(data, dict):
+        if isinstance(data, dict) and data.keys() & {"profile_update", "search_query", "market_query", "queries"}:
+            breadth = data.get("question_breadth")
+            breadth = breadth if breadth in ("broad", "specific") else None
+            labels = ("interests", "goal", "stage", "location", "board", "program", "institution",
+                      "marks", "budget", "time", "constraints", "year")
+            missing = data.get("missing_info")
+            missing_info = []
+            if isinstance(missing, list):
+                for item in missing:
+                    if item in labels and item not in missing_info:
+                        missing_info.append(item)
             profile_update = data.get("profile_update")
             if not isinstance(profile_update, dict):
                 profile_update = {}
             legacy = data.get("queries")
             legacy = legacy if isinstance(legacy, list) else []
             search_q = data.get("search_query")
+            market_q = data.get("market_query")
+            needs_fresh = data.get("needs_fresh") is True
+            topic = data.get("topic", "general")
+            skip_retrieval = bool((breadth == "specific" or topic in ("crisis", "off_topic", "distress"))
+                                  and not needs_fresh and not legacy and isinstance(search_q, str)
+                                  and isinstance(market_q, str) and not (search_q.strip() or market_q.strip()))
             if not isinstance(search_q, str) or not search_q.strip():
                 search_q = legacy[0] if legacy and isinstance(legacy[0], str) else ""
-            if not search_q.strip():
-                search_q = fallback_query.strip()
-            market_q = data.get("market_query")
+            search_q = search_q.strip()
             market_q = market_q.strip() if isinstance(market_q, str) else ""
+            if not (search_q or market_q or skip_retrieval):
+                search_q = fallback_query.strip()
             queries = [q for q in (search_q, market_q) if q]
-            return {"profile_update": profile_update, "topic": data.get("topic", "general"),
-                    "needs_fresh": bool(data.get("needs_fresh", False)),
+            return {"profile_update": profile_update, "topic": topic,
+                    "needs_fresh": needs_fresh,
+                    "question_breadth": breadth, "missing_info": missing_info[:2],
+                    "skip_retrieval": skip_retrieval,
                     "search_query": search_q, "market_query": market_q, "queries": queries}
     except Exception:
         pass
@@ -117,7 +151,7 @@ def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict
     try:
         raw = ask(prompt_messages, model=PLANNER_MODEL, temperature=0.1)
         res = parse_planner_json(raw, fallback_query=fallback)
-        if res["queries"]:
+        if not res.get("invalid") and (res["queries"] or res.get("skip_retrieval")):
             return res
     except Exception:
         pass
@@ -127,10 +161,12 @@ def plan(messages: list[dict], profile: dict | None, system_prompt: str) -> dict
                 {"role": "assistant", "content": raw},
                 {"role": "user", "content": "Return ONLY valid JSON matching the schema, with no markdown fences."},
             ]
-            return parse_planner_json(ask(retry_msgs, model=PLANNER_MODEL, temperature=0.1), fallback_query=fallback)
+            res = parse_planner_json(ask(retry_msgs, model=PLANNER_MODEL, temperature=0.1), fallback_query=fallback)
+            if not res.get("invalid"):
+                return res
         except Exception:
             pass
-    return parse_planner_json("", fallback_query=fallback)
+    return {**_fallback_plan(""), "skip_retrieval": True}
 
 
 def embed(texts: list[str]) -> list[list[float]]:

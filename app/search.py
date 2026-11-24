@@ -1,3 +1,4 @@
+import logging
 import os
 from urllib.parse import urlparse
 import httpx
@@ -7,16 +8,24 @@ SERPER_URL = "https://google.serper.dev/search"
 SEARCH_API_KEY = os.getenv("SEARCH_API_KEY", "")
 
 
-def web_search(query: str, num_results: int = 5, prefer_recent: bool = False) -> list[dict]:
+def web_search(query: str, num_results: int = 5, prefer_recent: bool = False,
+               country: str | None = None) -> list[dict]:
     api_key = os.getenv("SEARCH_API_KEY", SEARCH_API_KEY)
     if not api_key or not query.strip():
         return []
+    payload = {"q": query, "num": num_results}
+    if country:
+        payload["gl"] = country.lower()
     try:
         resp = httpx.post(SERPER_URL, headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
-                          json={"q": query, "num": num_results}, timeout=8.0)
+                          json=payload, timeout=8.0)
         resp.raise_for_status()
         data = resp.json()
-    except Exception:
+    except httpx.HTTPStatusError as exc:
+        logging.getLogger(__name__).warning("Serper returned HTTP %s", exc.response.status_code)
+        return []
+    except (httpx.RequestError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Serper search failed (%s)", type(exc).__name__)
         return []
     results = [{"title": i.get("title", ""), "url": i.get("link", ""), "snippet": i.get("snippet", ""),
                 "date": i.get("date"), "position": i.get("position", 99), "label": label_source(i.get("link", ""))}
