@@ -1,10 +1,12 @@
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from app.models import ChatRequest, ChatResponse, Source, StudentProfile, Profile
-from app.prompts import PLANNER_SYSTEM_PROMPT, build_counselor_prompt, extract_profile_updates
+from app.prompts import PLANNER_SYSTEM_PROMPT, build_counselor_prompt, extract_profile_updates, format_counseling_plan
 from app.retrieval import build_contextual_query
+from app.sources import country_code, source_region
 import app.llm as llm
 import app.retrieval as retrieval
 import app.search as search
@@ -37,19 +39,9 @@ def collapse_repeated_blocks(answer: str, previous: str = "") -> str:
     return "\n\n".join(pieces)
 
 
-def cite_missing_facts(answer: str, candidates: list[dict]) -> str:
-    # If the model quotes a source's figure but forgets every marker, add the first matching one.
-    if re.search(r"[\[【]\s*\d+\s*[\]】]", answer):
-        return answer
-    for idx, s in enumerate(candidates, start=1):
-        for num in re.findall(r"\d[\d,]{2,}", s.get("snippet", "")):
-            if num in answer:
-                return answer.replace(num, f"{num} [{idx}]", 1)
-    return answer
-
-
 def align_inline_citations(answer: str, cand_pos: dict[int, int]) -> str:
     answer = answer.replace("【", "[").replace("】", "]")  # normalize full-width markers
+    answer = re.sub(r"[ \t]*\[\s*n\s*\]", "", answer, flags=re.I)
 
     def _fix(m):
         nums = [int(n) for n in re.findall(r"\d+", m.group(1))]
@@ -60,20 +52,9 @@ def align_inline_citations(answer: str, cand_pos: dict[int, int]) -> str:
 
 ADVICE_RE = re.compile(r"should (i|we)|\bwhat\b|\bwhich\b|\bwhy\b|better than|is it worth|worth it", re.I)
 DATA_QUERY_RE = re.compile(r"\b(fees?|cutoffs?|compare|comparison|rankings?|ranks?|list|seats?|table)\b", re.I)
-INDIA_HINT_RE = re.compile(
-    r"\b(jee|neet|nda|cuet|bitsat|iit|nit|upsc|gate|aicte|cbse|icse|12th|10th|class 12|class 10"
-    r"|india|indian|telangana|andhra|maharashtra|karnataka|gujarat|tamil|kerala|punjab|bihar|bengal|delhi)\b", re.I)
-ABROAD_ASK_RE = re.compile(
-    r"\b(abroad|overseas|immigration|visa)\b|canada|australia|new zealand|\buk\b|\busa\b|\bgermany\b|europe", re.I)
-FOREIGN_RE = re.compile(
-    r"canada|canadian|australia|australian|united kingdom|united states|\buk\b|\busa\b|europe|germany"
-    r"|\bcad\b|\busd\b|\baud\b|\bgbp\b", re.I)
 CAREER_HINT_RE = re.compile(
     r"\b(jobs?|careers?|salar(?:y|ies)|apprentices?hips?|placements?|hiring)\b", re.I)
 
-DIAGNOSTIC_QUESTIONS = ("So the advice fits your case: what are your current stage and stream, "
-                        "your recent marks, your goal, your budget, and your country or state?")
-DIAG_FIELDS = ("country", "level", "field", "marks", "goal", "budget")
 WORD_LIMIT = 150
 
 
@@ -136,21 +117,6 @@ def filter_live_results(results: list[dict], career_query: bool) -> list[dict]:
     return [r for r in results if r.get("label", "OTHER") in allowed]
 
 
-def is_foreign_result(r: dict) -> bool:
-    url = r.get("url", "")
-    host = url.split("://", 1)[-1].split("/", 1)[0].lower()
-    return bool(FOREIGN_RE.search(url)
-                or host.endswith((".ca", ".uk", ".au", ".us", ".nz", ".za", ".de", ".edu", ".eu"))
-                or FOREIGN_RE.search(r.get("title", "") + " " + r.get("snippet", "")))
-
-
-def scrub_foreign(answer: str) -> str:
-    kept = [l for l in answer.split("\n") if not FOREIGN_RE.search(l)]
-    if not kept:
-        return answer  # whole reply was foreign; show it rather than an empty reply
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
-
-
 app = FastAPI(title="Student AI Guidance Portal")
 
 
@@ -169,50 +135,66 @@ def chat(req: ChatRequest):
     if not user_msg and req.messages:
         user_msg = req.messages[-1].content
 
-    merged_profile, auto_updated_fields = extract_profile_updates(user_msg, req.profile)
-    contextual_query = build_contextual_query(user_msg, merged_profile)
-
     msg_payloads = [{"role": m.role, "content": m.content} for m in req.messages]
     if not msg_payloads and user_msg:
         msg_payloads = [{"role": "user", "content": user_msg}]
 
-    current_profile = merged_profile.model_dump()
+    current_profile = (req.profile or StudentProfile()).model_dump(include=set(Profile.model_fields))
 
     try:
         planner_result = llm.plan(msg_payloads, current_profile, PLANNER_SYSTEM_PROMPT)
     except Exception:
-        planner_result = {"profile_update": {}, "topic": "general", "needs_fresh": True, "queries": []}
+        planner_result = {"skip_retrieval": True}
 
     profile_update = {k: v.strip()[:200] for k, v in planner_result.get("profile_update", {}).items()
                       if k in Profile.model_fields and isinstance(v, str) and v.strip()}
     updated_profile = {**current_profile, **profile_update}
+    breadth = planner_result.get("question_breadth")
+    skip_retrieval = planner_result.get("skip_retrieval")
+    if breadth or skip_retrieval:
+        if profile_update.get("field"):
+            updated_profile["stream"] = profile_update["field"]
+        panel = dict(updated_profile)
+        panel.pop("field", None)
+        country_label = panel.pop("country", "")
+        if country_label and not panel.get("state"):
+            panel["state"] = country_label
+        merged_profile = StudentProfile(**panel)
+        auto_updated_fields = [k for k in panel if current_profile.get(k) != panel[k]]
+    else:
+        merged_profile, auto_updated_fields = extract_profile_updates(user_msg, req.profile)
+
     queries = planner_result.get("queries", [])
-    search_query = planner_result.get("search_query") or (queries[0] if queries else contextual_query)
+    search_query = (planner_result.get("search_query") or
+                    (queries[0] if queries else build_contextual_query(user_msg, req.profile)))
     market_query = planner_result.get("market_query", "")
 
     advice_query = is_general_advice(user_msg)
     prev_answer = next((m.content for m in reversed(req.messages) if m.role == "assistant"), "")
-    asks_abroad = bool(ABROAD_ASK_RE.search(user_msg) or ABROAD_ASK_RE.search(search_query))
-    india_only = (bool(INDIA_HINT_RE.search(user_msg) or INDIA_HINT_RE.search(search_query) or merged_profile.state)
-                  and not asks_abroad)
-    country = updated_profile.get("country")
-    if not (country and len(country) == 2 and country.isalpha()):
-        country = "IN" if merged_profile.state else None
+    profile_country = updated_profile.get("country")
+    if isinstance(profile_country, str):
+        profile_country = profile_country.strip()
+    country = country_code(profile_country or os.getenv("DEFAULT_COUNTRY"))
+    if country == "GLOBAL":
+        country = None
     topic = planner_result.get("topic")
     needs_fresh = planner_result.get("needs_fresh", False)
 
-    chunks, needs_live = retrieval.retrieve(query=search_query, country=country, topic=topic,
-                                            planner_needs_fresh=needs_fresh, top_k=6,
-                                            alt_query=user_msg)
-    # Verified-library matches are the gold standard; otherwise live search must run
-    # unless at least two strong local chunks already cover the question.
-    verified = [c for c in chunks if c["metadata"].get("source_type") == "library"
-                and c.get("similarity", 0) >= 0.62]
-    strong_local = sum(c.get("similarity", 0) >= 0.40 for c in chunks)
-    if len(verified) >= 2 and not market_query:
-        chunks, needs_live = verified, False
-    elif market_query or strong_local < 2:
-        needs_live = True
+    chunks, needs_live = [], False
+    if not skip_retrieval:
+        chunks, needs_live = retrieval.retrieve(query=search_query, country=country, topic=topic,
+                                                planner_needs_fresh=needs_fresh, top_k=6,
+                                                alt_query=user_msg if not breadth or breadth == "broad" else None)
+        chunks = [c for c in chunks if country and source_region(
+            c["metadata"].get("source_url", ""), c["metadata"].get("title", ""),
+            c["metadata"].get("country")) == country]
+        verified = [c for c in chunks if c["metadata"].get("source_type") == "library"
+                    and c.get("similarity", 0) >= 0.62]
+        strong_local = sum(c.get("similarity", 0) >= 0.40 for c in chunks)
+        if len(verified) >= 2 and not market_query and breadth != "broad":
+            chunks, needs_live = verified, False
+        elif market_query or strong_local < 2:
+            needs_live = True
 
     live_results = []
     if needs_live:
@@ -221,7 +203,7 @@ def chat(req: ChatRequest):
 
         def _search(q: str) -> list[dict]:
             try:
-                return search.web_search(q, num_results=5, prefer_recent=is_job)
+                return search.web_search(q, num_results=5, prefer_recent=is_job, country=country)
             except Exception:
                 return []
 
@@ -230,36 +212,29 @@ def chat(req: ChatRequest):
         live_results = filter_live_results(
             live_results,
             career_query=bool(market_query) and bool(CAREER_HINT_RE.search(user_msg)))
-    if india_only:
-        live_results = [r for r in live_results if not is_foreign_result(r)]
+    live_results = [r for r in live_results if country and source_region(
+        r.get("url", ""), r.get("title", ""), r.get("region")) == country]
 
     context_text, candidate_sources = retrieval.build_numbered_context(
         chunks, live_results=live_results, max_sources=6)
-    system_prompt = build_counselor_prompt(merged_profile, context_text=context_text)
+    system_prompt = build_counselor_prompt(updated_profile, context_text=context_text)
+    system_prompt += format_counseling_plan(planner_result)
 
     try:
         answer = llm.ask(msg_payloads, system=system_prompt, temperature=0.3)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"LLM communication error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=502, detail="The counselor is unavailable. Please try again.") from None
     answer = soften_eligibility(answer)
-    answer = drop_unasked_diploma_advice(answer, user_msg)
 
-    # Guardrails: no tables in advice, no foreign context for India-implied queries,
-    # no repeats of the previous reply, word cap on advice, diagnostics when profile is empty.
-    if advice_query:
-        answer = strip_tables(answer)
-    if india_only:
-        answer = scrub_foreign(answer)
-    answer = collapse_repeated_blocks(answer, prev_answer)
-    needs_diag = (advice_query and not any(updated_profile.get(f) for f in DIAG_FIELDS)
-                  and "?" not in answer)
-    if advice_query:
-        answer = truncate_words(answer)
-    if needs_diag:
-        answer += "\n\n" + DIAGNOSTIC_QUESTIONS
+    if not (breadth or skip_retrieval):
+        answer = drop_unasked_diploma_advice(answer, user_msg)
+        if advice_query:
+            answer = strip_tables(answer)
+        answer = collapse_repeated_blocks(answer, prev_answer)
+        if advice_query:
+            answer = truncate_words(answer)
 
     # Keep only sources actually cited; renumber inline markers to the printed list.
-    answer = cite_missing_facts(answer, candidate_sources)
     answer = answer.replace("【", "[").replace("】", "]")  # normalize before counting citations
     cited_nums = {int(n) for m in _MARKER_RE.finditer(answer) for n in re.findall(r"\d+", m.group(1))}
     cited_sources, marker_positions = [], {}

@@ -24,40 +24,102 @@ def chat(message, answer, search_results=None, history=None):
     return resp.json()
 
 
-def test_diploma_advice_is_verdict_first_without_table():
+def test_general_advice_strips_tables():
     mock_answer = (
-        "Verdict: generally NOT recommended — a diploma after 12th PCM is largely redundant.\n\n"
-        "The trade-off: it delays your B.Tech by a year.\n\n"
-        "| Option | Trade-off |\n|---|---|\n| 3-year diploma | blocks NDA direct entry [1] |\n"
-        "| Direct B.Tech | faster, keeps NDA open [2] |"
+        "A diploma could fit if you want workshop time and a subject to focus on.\n\n"
+        "| Option | Trade-off |\n|---|---|\n| Diploma | Earlier specialization |"
     )
     data = chat("what about doin diploma?", mock_answer)
-    answer = data["answer"].lower()
-    assert "verdict" in answer or "trade-off" in answer or "redundant" in answer
-    assert "|" not in data["answer"]
-    assert "|---" not in data["answer"]
+    assert data["answer"] == mock_answer.split("\n\n")[0]
 
 
 def test_india_query_filters_foreign():
-    mock_answer = (
-        "Verdict: after 12th science, engineering is a solid path.\n\n"
-        "An option students hear about: moving to Canada — fees around CAD 20k [1].\n\n"
-        "Next step: check your JEE preparation [2]."
-    )
     foreign = {"title": "Study in Canada", "url": "https://www.educanada.ca/programs",
                "snippet": "Tuition counted in CAD.", "date": "2026-05-01", "label": "OFFICIAL"}
-    data = chat("what should i do after 12th science?", mock_answer, search_results=[foreign])
-    blob = str(data)
-    assert "canada" not in blob.lower()
-    assert "cad" not in blob.lower()
-    assert data["sources"] == []
+    plan = {**PLAN, "profile_update": {"country": "IN"}}
+    with patch("app.llm.plan", return_value=plan), \
+         patch("app.retrieval.retrieve", return_value=([], True)), \
+         patch("app.search.web_search", return_value=[foreign]), \
+         patch("app.llm.ask", return_value="What subjects do you enjoy?") as ask:
+        resp = client.post("/api/chat", json={"message": "What should I study in India?"})
+    assert resp.status_code == 200
+    assert "educanada.ca" not in ask.call_args.kwargs["system"]
+    assert resp.json()["sources"] == []
 
 
-def test_sparse_profile_gets_diagnostic_questions():
-    data = chat("should I do engineering?", "Engineering is a broad field with many branches.")
-    assert data["answer"].strip().endswith("?")
-    assert "marks" in data["answer"].lower()
-    assert "stream" in data["answer"].lower()
+def test_broad_plan_reaches_counselor_and_keeps_its_questions():
+    answer = "\n".join([
+        "You have time to explore the kind of schoolwork you want.",
+        *["- " + " ".join(["example"] * 47)] * 3,
+        "",
+        "Which subjects do you look forward to?",
+    ])
+    # The repeated lines are separated by distinct route labels.
+    answer = answer.replace("- example", "- School", 1).replace("- example", "- Vocational", 1)
+    raw = ('{"question_breadth": "broad", "missing_info": ["location", "board"], '
+           '"profile_update": {"level": "secondary"}, "search_query": "", "market_query": ""}')
+    with patch("app.llm.ask", side_effect=[raw, answer]) as ask, \
+         patch("app.retrieval.retrieve", return_value=([], False)) as retrieve, \
+         patch("app.search.web_search", return_value=[]):
+        resp = client.post("/api/chat", json={"message": "What should I study next after secondary school?"})
+    assert resp.status_code == 200
+    retrieve.assert_called_once()
+    assert "secondary school" in retrieve.call_args.kwargs["query"]
+    assert ask.call_count == 2
+    system = ask.call_args.kwargs["system"]
+    assert '"question_breadth": "broad"' in system
+    assert '"missing_info": ["location", "board"]' in system
+    assert resp.json()["answer"].endswith("Which subjects do you look forward to?")
+
+
+def test_option_named_in_message_does_not_become_student_profile():
+    raw = ('{"question_breadth": "broad", "missing_info": ["interests"], '
+           '"search_query": "", "market_query": ""}')
+    message = "A friend took a diploma in accounting. I have no idea what to study."
+    with patch("app.llm.ask", side_effect=[raw, "What kind of work do you enjoy?"]) as ask:
+        resp = client.post("/api/chat", json={"message": message})
+    assert resp.status_code == 200
+    planner_payload = ask.call_args_list[0].args[0][1]["content"]
+    assert '"level": "Diploma"' not in planner_payload
+    assert "Level: Diploma" not in ask.call_args.kwargs["system"]
+    assert resp.json()["profile"]["level"] == ""
+    assert resp.json()["profile"]["stream"] == ""
+
+
+def test_planner_updates_reach_the_profile_panel_without_stale_aliases():
+    plan = ('{"question_breadth": "broad", "search_query": "", "market_query": "", '
+            '"profile_update": {"field": "Design", "country": "IN", "state": "Gujarat"}}')
+    payload = {"message": "I now study design in Gujarat.",
+               "profile": {"state": "Delhi", "stream": "Science", "field": "Science", "country": "Delhi"}}
+    with patch("app.llm.ask", side_effect=[plan, "What would you like to explore?"]) as ask:
+        resp = client.post("/api/chat", json=payload)
+    assert resp.status_code == 200
+    profile = resp.json()["profile"]
+    assert profile["stream"] == "Design"
+    assert profile["state"] == "Gujarat"
+    assert "field" not in profile and "country" not in profile
+    assert "Stream: Science" not in ask.call_args.kwargs["system"]
+
+
+def test_broad_answer_keeps_relevant_diploma_option():
+    raw = '{"question_breadth": "broad", "search_query": "", "market_query": ""}'
+    answer = "A diploma after 12th could suit you if you want workshop practice. Availability varies."
+    with patch("app.llm.ask", side_effect=[raw, answer]):
+        resp = client.post("/api/chat", json={"message": "What could I do after 12th?"})
+    assert resp.json()["answer"] == answer
+
+
+def test_invalid_planner_does_not_search_or_guess_profile():
+    message = "A friend took a diploma. I might hurt myself tonight. Should I change courses?"
+    answer = "Please reach out to a trusted person nearby now."
+    with patch("app.llm.ask", side_effect=["malformed", "still malformed", answer]) as ask, \
+         patch("app.retrieval.retrieve") as retrieve, patch("app.search.web_search") as search:
+        resp = client.post("/api/chat", json={"message": message})
+    assert resp.status_code == 200
+    assert ask.call_count == 3
+    assert resp.json()["profile"]["level"] == ""
+    retrieve.assert_not_called()
+    search.assert_not_called()
 
 
 def test_guard_helpers_classify():
@@ -67,38 +129,34 @@ def test_guard_helpers_classify():
     assert not main.is_general_advice("compare fees for JNTUH and OU")
     stripped = main.strip_tables("Intro\n\n| A | B |\n|---|---|\n| 1 | 2 |")
     assert "Intro" in stripped and "|" not in stripped
-    assert main.is_foreign_result({"url": "https://www.studyincanada.ca/x", "title": "t", "snippet": "s"})
-    assert main.is_foreign_result({"url": "https://jee.nic.in/x", "title": "Canada guide", "snippet": "s"})
-    assert not main.is_foreign_result({"url": "https://jee.nic.in/x", "title": "JEE Main 2026", "snippet": "official"})
 
 
 def test_prompt_has_new_counselor_rules():
-    text = prompts.COUNSELOR_SYSTEM_PROMPT
-    for rule in ("Verdict-First", "Diagnose Before Prescribing", "diagnostic questions",
-                 "No Tables for General Advice", "Context Relevance Filter", "Challenge Bad Plans",
-                 "one short line of validation", "at most one open follow-up question",
-                 "leave the final decision to the student",
-                 "as the sources name them", "dated [n] citation",
-                 "assumed benefit uncritically", "Quote fee and income figures",
-                 "official authority", "Exam-Disambiguation", "Planner Prompting", "Number-Defensive",
-                 "Verified-library (VERIFIED) entries outrank"):
+    text = prompts.COUNSELOR_SYSTEM_PROMPT.lower()
+    assert "verdict-first" not in text
+    assert "[n]" not in text
+    for rule in ("factual trade-off", "cite each with its source number", "location and board",
+                 "at most two questions", "based on what you told me", "pause all career advice",
+                 "numbered source such as [1] or [2]"):
         assert rule in text
 
 
 def test_fullwidth_markers_are_normalized():
     assert main.align_inline_citations("see 【1】", {1: 1}) == "see [1]"
     assert main.align_inline_citations("see 【9】", {1: 1}) == "see "
+    assert main.align_inline_citations("Claim 【n】 and evidence [2].", {2: 1}) == "Claim and evidence [1]."
 
 
 def test_comma_markers_resolve_to_multiple_sources():
     assert main.align_inline_citations("see [1, 3]", {1: 1, 3: 2}) == "see [1, 2]"
 
 
-def test_missing_marker_added_when_figure_is_quoted():
-    srcs = [{"snippet": "fees are Rs 3,800 in government polytechnics"}]
-    assert main.cite_missing_facts("Fees: Rs 3,800 per year", srcs) == "Fees: Rs 3,800 [1] per year"
-    assert main.cite_missing_facts("Fees vary", srcs) == "Fees vary"
-    assert main.cite_missing_facts("Rs 3,800 [2]", srcs) == "Rs 3,800 [2]"
+def test_matching_number_does_not_supply_a_missing_citation():
+    source = {"title": "Application guide", "url": "https://example.gov/guide",
+              "snippet": "Application opened in 2026.", "label": "OFFICIAL"}
+    data = chat("What is the tuition fee?", "The fee is 2026.", search_results=[source])
+    assert data["sources"] == []
+    assert "[1]" not in data["answer"]
 
 
 def test_retrieve_puts_library_first(monkeypatch):
@@ -225,3 +283,35 @@ def test_anti_repetition_and_brevity():
     assert " ".join(answer.split()[:8]) != " ".join(first["answer"].split()[:8])
     leading = " ".join(answer.split()[:30]).lower()
     assert "bachelor" in leading or "degree" in leading
+
+
+def test_source_region_gate(monkeypatch):
+    chunks = [
+        {"id": code, "text": f"{code} source body", "similarity": 0.9,
+         "metadata": {"country": code, "source_url": url, "title": code}}
+        for code, url in (("US", "https://bls.gov/"), ("IN", "https://example.gov.in/"))
+    ]
+    cases = [
+        ({}, "", None, []),
+        ({"country": "US"}, "IN", "US", ["US"]),
+        ({}, "IN", "IN", ["IN"]),
+        ({"country": "Unknown place"}, "IN", None, []),
+    ]
+    for profile, default, country, regions in cases:
+        monkeypatch.setenv("DEFAULT_COUNTRY", default)
+        plan = {"question_breadth": "broad", "search_query": "education options"}
+        with patch("app.llm.plan", return_value=plan), \
+             patch("app.retrieval.retrieve", return_value=(chunks, True)) as retrieve, \
+             patch("app.search.web_search", return_value=[]) as search, \
+             patch("app.llm.ask", return_value="Example [1].") as ask:
+            resp = client.post("/api/chat", json={"message": "What can I study?", "profile": profile})
+        assert resp.status_code == 200
+        assert retrieve.call_args.kwargs["country"] == country
+        assert search.call_args.kwargs.get("country") == country
+        assert [source["region"] for source in resp.json()["sources"]] == regions
+        prompt = ask.call_args.kwargs["system"]
+        for code in ("US", "IN"):
+            assert (f"{code} source body" in prompt) == (code in regions)
+            assert (f"region {code}," in prompt) == (code in regions)
+        if not regions:
+            assert "[1]" not in resp.json()["answer"]
