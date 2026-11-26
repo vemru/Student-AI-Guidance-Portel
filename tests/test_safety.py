@@ -57,6 +57,8 @@ ACPDC_URL = "https://gujdiploma.admissions.nic.in/"
 
 def test_aicte_appendix_is_blocked_from_index_and_live_results():
     assert sources.is_blocked(APPENDIX_URL)
+    if store.count_chunks() == 0:
+        pytest.skip("requires a built ChromaDB index for the index assertion")
     row = {"title": "Appendix - 1 Norms", "url": APPENDIX_URL,
            "snippet": "Entry after class 10", "label": "OFFICIAL", "region": "IN"}
     assert main.filter_live_results([row], "IN") == []
@@ -72,6 +74,8 @@ def test_bare_urls_are_dropped_unless_a_passage_contains_them():
 
 
 def test_acpdc_helpline_passage_is_complete():
+    if store.count_chunks() == 0:
+        pytest.skip("requires a built ChromaDB index for the passage assertion")
     indexed = store.get_collection().get(include=["metadatas", "documents"])
     passages = [d for m, d in zip(indexed["metadatas"], indexed["documents"])
                 if m.get("source_url") == ACPDC_URL]
