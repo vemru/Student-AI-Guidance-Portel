@@ -1,5 +1,5 @@
 import re
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -14,6 +14,9 @@ def _clean_profile_str(val: Any) -> str:
     return val[:60]
 
 
+Short = Annotated[Optional[str], Field(max_length=200)]
+
+
 class StudentProfile(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -21,6 +24,7 @@ class StudentProfile(BaseModel):
     stream: str = ""
     semester_or_year: str = ""
     state: str = ""
+    country: Short = None
     category: str = ""
     goal: str = ""
     language: str = ""
@@ -39,39 +43,35 @@ class StudentProfile(BaseModel):
         return self.sanitize()
 
 
-Short = Annotated[Optional[str], Field(max_length=200)]
-
-
 class Profile(StudentProfile):
-    country: Short = None
     field: Short = None
     marks: Short = None
     budget: Short = None
 
 
-class ChatMessage(BaseModel):
-    role: str
-    content: str
+MessageText = Annotated[str, Field(max_length=2000)]
 
-    def model_post_init(self, __context: Any) -> None:
-        if self.role == "user" and len(self.content) > 2000:
-            raise ValueError("User message exceeds 2000 characters")
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: MessageText
 
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(default_factory=list, max_length=20)
     profile: Optional[StudentProfile] = None
-    message: Optional[str] = None
+    message: Optional[MessageText] = None
 
     @model_validator(mode="after")
-    def _sync_message_and_messages(self) -> "ChatRequest":
-        if not self.message and self.messages:
-            for m in reversed(self.messages):
-                if m.role == "user":
-                    self.message = m.content
-                    break
-        elif self.message and not self.messages:
+    def _validate_latest_message(self) -> "ChatRequest":
+        if not self.messages and self.message is not None:
             self.messages = [ChatMessage(role="user", content=self.message)]
+        if self.messages:
+            latest = self.messages[-1]
+            if latest.role != "user" or not latest.content.strip():
+                raise ValueError("The conversation must end with a non-empty user message")
+            if self.message is not None and self.message != latest.content:
+                raise ValueError("The message field must match the final user message")
         return self
 
 
@@ -81,10 +81,6 @@ class Source(BaseModel):
     snippet: str = ""; date: Optional[str] = None; label: str = "OFFICIAL"
 
 
-class Chunk(BaseModel):
-    id: str; source_url: str; title: str; text: str
-    source_type: str = "official"; country: str = "global"; topic: str = "general"
-    level: str = "any"; fetched_at: int; embed_model: str
 
 
 class ChatResponse(BaseModel):

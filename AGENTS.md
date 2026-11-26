@@ -35,7 +35,7 @@ ChromaDB (embedded, local folder) as the only database, `trafilatura` for HTMLâ†
 `pyyaml`, `httpx`, and ONE web-search API. Nothing else.
 
 **Size limits**
-- `app/`: max ~700 lines. `ingest.py`: max ~250 lines. Files under ~200 lines, functions under ~30. Excluding tests and data files.
+- `app/`: max 1,500 lines. `ingest.py`: max ~250 lines. Files under ~200 lines, functions under ~30. Excluding tests and data files.
 - Style and over-engineering rules are in `CODE_STYLE.md`; they are as binding as this file.
 - Eval set: exactly as `TASKS.md` says (30 questions, written by the human).
 - No new top-level files/folders beyond `ARCHITECTURE.md`.

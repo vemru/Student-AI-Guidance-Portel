@@ -21,17 +21,17 @@ EMBED_MODEL = os.getenv("EMBED_MODEL", "embeddinggemma:300m")
 
 
 def get_llm_client() -> OpenAI:
-    return OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "dummy", max_retries=0)
+    return OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY or "dummy", timeout=30, max_retries=0)
 
 
 def get_embed_client() -> OpenAI:
-    return OpenAI(base_url=EMBED_BASE_URL, api_key=EMBED_API_KEY or "dummy")
+    return OpenAI(base_url=EMBED_BASE_URL, api_key=EMBED_API_KEY or "dummy", timeout=30, max_retries=0)
 
 
 def get_fallback_client() -> OpenAI | None:
     if not (LLM_FALLBACK_BASE_URL and LLM_FALLBACK_API_KEY and LLM_FALLBACK_MODEL):
         return None
-    return OpenAI(base_url=LLM_FALLBACK_BASE_URL, api_key=LLM_FALLBACK_API_KEY, max_retries=0)
+    return OpenAI(base_url=LLM_FALLBACK_BASE_URL, api_key=LLM_FALLBACK_API_KEY, timeout=30, max_retries=0)
 
 
 def _complete(client: OpenAI, model_name: str, payload: list, temperature: float) -> str:
@@ -112,27 +112,34 @@ def parse_planner_json(raw: str, fallback_query: str = "") -> dict:
             profile_update = data.get("profile_update")
             if not isinstance(profile_update, dict):
                 profile_update = {}
-            legacy = data.get("queries")
-            legacy = legacy if isinstance(legacy, list) else []
+            raw_queries = data.get("queries")
+            parts = [q.strip()[:300] for q in raw_queries if isinstance(q, str) and q.strip()] if isinstance(raw_queries, list) else []
             search_q = data.get("search_query")
+            search_country = data.get("search_country")
+            search_country = search_country if isinstance(search_country, str) else None
             market_q = data.get("market_query")
             needs_fresh = data.get("needs_fresh") is True
             topic = data.get("topic", "general")
-            skip_retrieval = bool((breadth == "specific" or topic in ("crisis", "off_topic", "distress"))
-                                  and not needs_fresh and not legacy and isinstance(search_q, str)
+            topic = topic if isinstance(topic, str) else "general"
+            skip_retrieval = bool(topic in ("crisis", "off_topic", "distress")
+                                  and not needs_fresh and not parts and isinstance(search_q, str)
                                   and isinstance(market_q, str) and not (search_q.strip() or market_q.strip()))
             if not isinstance(search_q, str) or not search_q.strip():
-                search_q = legacy[0] if legacy and isinstance(legacy[0], str) else ""
+                search_q = parts[0] if parts else ""
             search_q = search_q.strip()
             market_q = market_q.strip() if isinstance(market_q, str) else ""
             if not (search_q or market_q or skip_retrieval):
                 search_q = fallback_query.strip()
-            queries = [q for q in (search_q, market_q) if q]
+            queries = list(dict.fromkeys(q for q in (*parts, search_q, market_q) if q))[:3]
+            if topic == "route_comparison" and len(queries) == 2:
+                first, second = queries
+                queries.append(f"{first[:130]} {second[:130]} concurrent study official rules")
             return {"profile_update": profile_update, "topic": topic,
                     "needs_fresh": needs_fresh,
                     "question_breadth": breadth, "missing_info": missing_info[:2],
                     "skip_retrieval": skip_retrieval,
-                    "search_query": search_q, "market_query": market_q, "queries": queries}
+                    "search_query": search_q, "search_country": search_country,
+                    "market_query": market_q, "queries": queries}
     except Exception:
         pass
     return _fallback_plan(fallback_query)

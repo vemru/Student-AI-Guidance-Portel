@@ -78,12 +78,39 @@ def test_chat_endpoint_input_limits():
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize("payload", [
+    {"messages": [{"role": "invalid", "content": "Example"}, {"role": "user", "content": "Help"}]},
+    {"messages": [{"role": "assistant", "content": "a" * 2001}, {"role": "user", "content": "Help"}]},
+    {"messages": [{"role": "user", "content": "Help"}, {"role": "assistant", "content": "Reply"}]},
+    {"messages": [{"role": "user", "content": "Help"}], "message": "A different question"},
+    {"message": "a" * 2001},
+    {"message": "  "},
+])
+def test_invalid_chat_input_stops_before_planning(payload):
+    with patch("app.llm.plan", return_value={"skip_retrieval": True}) as plan, \
+            patch("app.llm.ask", return_value="Reply"):
+        response = client.post("/api/chat", json=payload)
+    assert response.status_code == 422
+    plan.assert_not_called()
+
+
+def test_matching_message_alias_keeps_history():
+    messages = [{"role": "assistant", "content": "a" * 2000}, {"role": "user", "content": "Help"}]
+    with patch("app.llm.plan", return_value={"skip_retrieval": True}) as plan, \
+            patch("app.llm.ask", return_value="Reply") as ask:
+        response = client.post("/chat", json={"messages": messages, "message": "Help"})
+    assert response.status_code == 200
+    assert plan.call_args.args[0] == ask.call_args.args[0] == messages
+
+
 def test_open_ended_non_engineering_query():
     # Tests that fields like nursing in Canada or culinary arts in France are parsed without constraint
-    with patch("app.llm.ask") as mock_ask:
+    with patch("app.llm.ask") as mock_ask, \
+         patch("app.retrieval.retrieve", return_value=([], True)), \
+         patch("app.search.web_search", return_value=[]):
         mock_ask.side_effect = [
             '{"profile_update": {"country": "Canada", "field": "Nursing", "level": "ug"}, "topic": "admission", "needs_fresh": true, "queries": ["nursing undergraduate programs canada admission"]}',
-            "Nursing programs in Canada vary by province. Here are pathways to consider...",
+            "Nursing programs in Canada vary by province. Check the nursing pathways at your preferred schools.",
         ]
         resp = client.post(
             "/api/chat",
@@ -96,7 +123,9 @@ def test_open_ended_non_engineering_query():
         data = resp.json()
         assert data["profile_update"]["country"] == "Canada"
         assert data["profile_update"]["field"] == "Nursing"
-        assert "Nursing" in data["answer"]
+        assert "I couldn't verify" in data["answer"]
+        assert "Check the nursing pathways" in data["answer"]
+        assert "vary by province" not in data["answer"]
 
 
 def test_ask_raises_upstream_error_when_choices_missing():
@@ -139,7 +168,8 @@ def _fake_openai(primary_effects, fb_effects=None):
                 choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=effect))])
         return create
 
-    def factory(base_url=None, api_key=None, max_retries=None):
+    def factory(base_url=None, api_key=None, max_retries=None, timeout=None):
+        assert timeout is not None and timeout > 0
         if base_url == FB_URL:
             effects, calls = fb_effects, f_calls
         else:
@@ -298,6 +328,22 @@ def test_country_two_letter_code_filters():
     assert all(c.kwargs["country"] == "CA" for c in retrievals)
 
 
+@pytest.mark.parametrize("flags", [{}, {"question_breadth": "specific", "skip_retrieval": True}])
+def test_profile_keeps_country_and_state_across_turns(flags):
+    plan = {**flags, "profile_update": {"country": "CA", "state": "Ontario"}}
+    with patch("app.llm.plan", side_effect=[plan, {"skip_retrieval": True}]), \
+            patch("app.retrieval.retrieve", return_value=([], False)), \
+            patch("app.search.web_search", return_value=[]), \
+            patch("app.llm.ask", return_value=ANSWER_OK):
+        first = client.post("/api/chat", json={"message": "I live in Ontario, Canada."})
+        second = client.post("/api/chat", json={"message": "What should I study?",
+                                               "profile": first.json()["profile"]})
+    for response in (first, second):
+        assert response.status_code == 200
+        assert response.json()["profile"]["country"] == "CA"
+        assert response.json()["profile"]["state"] == "Ontario"
+
+
 def test_profile_country_cap_at_200():
     from pydantic import ValidationError
     from app.models import Profile
@@ -319,3 +365,13 @@ def test_retry_503_uses_three_delays_and_stops(capsys):
     assert complete.call_count == 4
     assert [call.args[0] for call in sleep.call_args_list] == [2, 5, 10]
     assert "503 on attempt 4/4" in capsys.readouterr().err
+
+
+def test_specific_empty_queries_still_retrieves_instead_of_skipping():
+    res = llm.parse_planner_json(
+        '{"question_breadth": "specific", "topic": "general", "needs_fresh": false, '
+        '"search_query": "", "market_query": ""}',
+        fallback_query="IN school 10th diploma vs science",
+    )
+    assert not res["skip_retrieval"]
+    assert res["queries"] == ["IN school 10th diploma vs science"]

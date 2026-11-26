@@ -50,6 +50,16 @@ def test_filter_fallback_on_few_results(indexed_page):
     assert chunks[0]["metadata"]["source_url"] == indexed_page["url"]
 
 
+def test_alternate_query_preserves_the_strongest_match(monkeypatch):
+    guide = {"id": "guide", "similarity": 0.88, "metadata": {"source_url": "https://example.org/guide"}}
+    overview = {"id": "overview", "similarity": 0.64, "metadata": {"source_url": "https://example.org/overview"}}
+    query = Mock(side_effect=[[guide, overview], [{**guide, "similarity": 0.32}]])
+    monkeypatch.setattr(retrieval.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    monkeypatch.setattr(store, "query_chunks", query)
+
+    chunks, _ = retrieval.retrieve("engineering application criteria", alt_query="how do I apply?")
+
+    assert [(chunk["id"], chunk["similarity"]) for chunk in chunks] == [("guide", 0.88), ("overview", 0.64)]
 
 
 def test_context_building():
@@ -67,10 +77,37 @@ def test_context_building():
     assert "[1] National Scholarships" in ctx
     assert len(sources) == 1
     assert sources[0]["url"] == "https://scholarships.gov.in/All-Scholarships"
+    assert "last checked 2023-11-14" in ctx
+    assert "published 2023-11-14" not in ctx
 
 
+def test_numbered_context_keeps_two_passages_from_the_same_page():
+    guide = {"source_url": "https://example.org/guide", "source_type": "official", "fetched_at": 1700000000}
+    chunks = [
+        {"text": "The guide explains who can apply.", "metadata": guide},
+        {"text": "An unrelated result.", "metadata": {"source_url": "https://example.org/other"}},
+        {"text": "The next section explains how to apply.", "metadata": guide},
+    ]
+
+    context, sources = retrieval.build_numbered_context(chunks, max_sources=1)
+
+    assert [source["url"] for source in sources] == [guide["source_url"]]
+    assert "The guide explains who can apply.\n\nThe next section explains how to apply." in context
+    assert "An unrelated result." not in context
 
 
+def test_numbered_context_keeps_different_indexed_versions_separate():
+    url = "https://example.org/guide"
+    chunks = [
+        {"text": "The selected version of the guide.", "metadata": {"source_url": url, "content_hash": "current"}},
+        {"text": "The superseded version of the guide.", "metadata": {"source_url": url, "content_hash": "prior"}},
+    ]
+
+    context, sources = retrieval.build_numbered_context(chunks)
+
+    assert [source["url"] for source in sources] == [url]
+    assert "The selected version" in context
+    assert "The superseded version" not in context
 
 
 def test_failed_index_write_preserves_old_chunks(monkeypatch):
@@ -106,3 +143,11 @@ def test_index_limit_preserves_previous_chunks(indexed_page, monkeypatch):
     chunks = store.query_chunks([0.1] * 8)
     assert len(chunks) == 1
     assert chunks[0]["metadata"]["content_hash"] == "replacement-hash"
+
+
+def test_unavailable_index_requests_live_search_on_each_call(monkeypatch):
+    monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    unavailable = Mock(side_effect=[RuntimeError("index unavailable"), AttributeError("index uninitialized")])
+    monkeypatch.setattr(store, "query_chunks", unavailable)
+    for _ in range(2):
+        assert retrieval.retrieve("study options", country="CA") == ([], True)

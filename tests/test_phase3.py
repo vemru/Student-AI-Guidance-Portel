@@ -32,7 +32,8 @@ def test_ranking_priority():
     assert ranked[-1]["label"] == "COMMUNITY"
 
 
-def test_search_caps_and_empty():
+def test_search_caps_and_empty(monkeypatch):
+    monkeypatch.setenv("SEARCH_API_KEY", "fixture-key")
     assert search.web_search("") == []
     with patch("httpx.post") as mock_post:
         mock_post.return_value.status_code = 200
@@ -87,3 +88,18 @@ def test_job_outlook_triggers_live_and_preserves_date():
         assert len(data["sources"]) == 1
         assert data["sources"][0]["date"] == "4 months ago"
         assert data["sources"][0]["label"] == "OFFICIAL"
+
+
+def test_is_recent_publication_handles_sept_and_iso_dates(monkeypatch):
+    from datetime import date as real_date
+
+    class FixedDate(real_date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 11, 25)
+
+    monkeypatch.setattr(sources, "date", FixedDate)
+    assert sources.is_recent_publication("Sept 24, 2026")
+    assert sources.is_recent_publication("24 Sept 2026")
+    assert sources.is_recent_publication("2026-08-27T14:30:00Z")
+    assert not sources.is_recent_publication("Sept 24, 2024")
