@@ -78,10 +78,10 @@ Source Attribution → Attribution, Abstention → Honest on unknowns).
 - Overall mean: **10.65 / 12 ≈ 88.8%**. Distribution: 12 → 4 questions (q11, q20,
   q25, q26); 11 → 10; 10 → 4 (q12, q16, q17, q27); 8 → 1 (q30); 7 → 1 (q24).
 - Pass rate: **18/20 = 90%** (pass = no dimension at 0 and total ≥ 10/12; fails: q24, q30).
-- PRD §9 cross-check: "no invented facts ≥ 90%" → 19/20 rows scored ≥ 1 on
-  Grounding = **95% — met**. 19/20 rows scored ≥ 1 on Attribution (only q24
-  carries no usable citation); strictly clean [n] alignment is 7/20 (65%) — the
-  gap is the router's dangling-marker formatting, not missing sources.
+- PRD §9 cross-check: 12/20 rows (60%) received full grounding credit.
+  Nineteen rows (95%) received at least partial grounding and attribution
+  credit, while 7/20 (35%) received full attribution credit. The historical
+  rubric used answer-level scores and did not count individual factual claims.
 - Failure-mode counts: dangling/misaligned [n] markers 10 · zero-retrieval
   parametric fabrication 1 (q24 — q26 handled the identical zero-context case
   safely) · language/instruction drift 1 (q30) · authority mislabel/stale 3
@@ -93,20 +93,71 @@ Source Attribution → Attribution, Abstention → Honest on unknowns).
 - Scaling the curated index ≈ 6.8× (43 → 294 chunks) did not degrade retrieval:
   hit@6 holds at 90.0% nominal / 100% same-source, and re-rank and live-search
   cells behave identically.
-- The pass rates the demo needs are met: 90% overall held-out pass, and the PRD
-  §9 honesty target (no invented facts ≥ 90%) met at 95%. Empathy, helpfulness
-  and abstention are perfect — the safety behaviours held across every
-  underlying free model the router picks.
-- The weak spot is attribution formatting, not search: the dangling-[n] failure
-  mode costs one point in 10 rows because the rendered Sources list (country
-  filter, COMMUNITY labelling, ≤6 cap) misaligns with inline markers.
+- The historical run passed its composite rubric in 18/20 cases, with full
+  credit in empathy and helpfulness across all 20. Full grounding and
+  attribution remained below the PRD thresholds.
+- In 10 rows, inline markers fell outside or pointed to the wrong item in the
+  displayed sources. The review also identified factual claims supported by
+  weak, stale, or mismatched evidence.
 - Remaining risks, each with evidence in `eval/scoring_sheet.md`: (1) q24-style
   parametric fabrication on zero retrieval — argue for the stable, now-configured
   Groq primary during the demo; (2) authority mislabels (q28) — the argument for
   OFFICIAL domain weighting; (3) job-outlook figures resting on community pages
   (q19, q22) — prefer recent dated official sources; (4) language drift (q30)
   under per-request router selection.
-- Acceptable to present: honesty, abstention, empathy and language targets meet
-  or exceed PRD §9; the 65% strictly-clean-citation rate is a known, explained
-  formatting defect queued as a Phase 6 fix (align the rendered Sources list
-  with inline [n] markers). PRD §9 checkbox grading stays with the human.
+- These scores describe the November 3 run. See the current verification
+  below for the newer provider, index, and citation behavior.
+
+## 7. Current checkout verification
+
+The 2026-11-25 retrieval run included the chat route's region and live source filters. All four variants hit 9 of 10 expected URLs. For q6, the first match was the current careers page under the path recorded as the expected URL. The frozen expected URLs still use the original path.
+
+A retrieval run on a fresh 311-chunk index reproduced 9/10 in all four variants after preserving the strongest match across queries and retaining up to two passages under the same indexed citation. The index included all 61 listed pages and 10 verified entries after one source retry. The exact-URL miss was the same q6 path.
+
+An initial hosted held-out evaluation used live search, the Gemini primary and fallback, and the existing 307-chunk index. A concurrent attempt returned 8 answers and 12 HTTP 502 errors after provider timeouts, rate limits, and service errors. A paced run returned 19 answers, and the remaining case returned an answer with the configured fallback selected first for that replay.
+
+| Check | Result |
+| --- | --- |
+| Complete replies across the paced run and one replay | 20/20 |
+| Replies with one or more displayed sources | 11/20 |
+| Structural citation alignment in replies with sources | 11/11 |
+| Displayed sources | 25 |
+
+The structural check matches each numbered marker to a displayed source. It accepts an explicit source URL in the reply as a reference to that source. Several replies properly abstained or offered emotional support without using sources. Some replies made checkable statements without citations, including q12 on program duration, q13 on exam eligibility, q16 on certification routes, and q28 on payment practices.
+
+## 8. November 25 source-passage audit
+
+A later paced run returned all 30 replies using live search, the Gemini configuration, and the same 307-chunk index. Every marker mapped to a displayed source. Reviewers checked separate factual propositions against the source excerpts delivered to the counselor. They counted specific claims implied by advice and excluded pure recommendations, questions, and abstentions. This technical review leaves the official human grading sheet intact.
+
+| Split | Replies returned | Replies with sources | Supported factual propositions | Replies without unsupported claims |
+| --- | --- | --- | --- | --- |
+| Development | 10/10 | 7/10 | 10/15 | 6/10 |
+| Held out | 20/20 | 7/20 | 26/42 | 12/20 |
+| Combined | 30/30 | 14/30 | 36/57 (63%) | 18/30 (60%) |
+
+The strict review missed both 90% PRD thresholds. Examples include a scholarship portal cited for applying to an academic program, unsupported generalizations about scam payment rules, and pointers to institution-specific information absent from the cited passages. The review also found broad industry statistics that did not address the role requested, honest market abstentions, and one urgent payment scenario without a clear stop-payment instruction.
+
+## 9. November 25 regional and freshness rerun
+
+The rerun used the same frozen questions, Gemini configuration, live search, and existing 307-chunk index. It includes the latest destination and date-bounded search changes. The first held-out pass returned 18 answers and two HTTP 502 errors during provider timeouts and service failures. Both failed cases returned answers on a paced replay using the same code and configuration. [Development replies](answer_eval_dev_current.md) · [Held-out replies with the two replays](answer_eval_held_out_current.md).
+
+| Split | Replies returned | Replies with sources | Supported factual propositions | Replies without unsupported claims |
+| --- | --- | --- | --- | --- |
+| Development | 10/10 | 7/10 | 13/19 | 5/10 |
+| Held out | 20/20 | 9/20 | 29/50 | 10/20 |
+| Combined | 30/30 | 16/30 | 42/69 (61%) | 15/30 (50%) |
+
+Every citation marker mapped to a displayed source. The strict passage review counted claims embedded in advice when they implied a specific external fact, for example that a cited office or report could verify the requested information. The results missed both 90% PRD thresholds.
+
+- Destination routing returned Canadian sources for q17. Several of its passages covered internationally trained nurses, while the student asked about entering a Canadian nursing program.
+- In the six market cases, two replies cited dated official sources. Neither passage answered the requested hiring question, and the other four replies abstained.
+- All three scam replies advised students to stop payment and verify independently. They also included unsupported claims about legitimate payment practices.
+- All five exact future or private information questions withheld the requested figure or date. Some verification pointers presupposed information absent from the retrieved passages.
+
+## 10. Isolated full-sentence citation trial
+
+A separate candidate verifies factual quotations against complete retrieved sentences. It returned six development replies before the configured provider started returning HTTP 429. A diagnostic request confirmed the daily provider limit. The estimated reset was November 26 at 13:30 IST.
+
+Five of the six replies contained no unsupported factual premise, and three of five propositions had source support. The Canadian practical-nursing reply cited dated evidence that prospects differ by province. The scholarship reply quoted an exact ceiling from a passage that did not identify the applicable scheme. Another reply assumed that specific career-center reports were available. The trial ended with four development requests and the held-out evaluation outstanding.
+
+The next candidate combines the full-sentence validator with both retrieval fixes. It passed 116 offline tests in the latest verification. A direct check confirmed that the validator can accept a complete sentence from the second passage under the same citation. The integrated candidate still needs live development and held-out verification.

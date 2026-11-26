@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Student AI Guidance Portal</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/guidance-book.svg">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/fraunces-500-latin.woff2">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/static/fonts/nunitosans-400-latin.woff2">
   <script>
@@ -153,7 +154,12 @@
 
         <label class="profile-field">
           <span>State / Region</span>
-          <input type="text" id="p-state" name="state" placeholder="e.g. IN, DE, CA" maxlength="200">
+          <input type="text" id="p-state" name="state" placeholder="Enter your state or region" maxlength="200">
+        </label>
+
+        <label class="profile-field">
+          <span>Country</span>
+          <input type="text" id="p-country" name="country" placeholder="Country name or code" maxlength="200">
         </label>
 
         <label class="profile-field">

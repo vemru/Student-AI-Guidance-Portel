@@ -11,7 +11,8 @@ const sendBtn = document.getElementById("send-btn");
 const pLevel = document.getElementById("p-level");
 const pStream = document.getElementById("p-stream") || document.getElementById("p-field");
 const pSemesterOrYear = document.getElementById("p-semester-or-year") || document.getElementById("p-semester_or_year");
-const pState = document.getElementById("p-state") || document.getElementById("p-country");
+const pState = document.getElementById("p-state");
+const pCountry = document.getElementById("p-country");
 const pCategory = document.getElementById("p-category");
 const pGoal = document.getElementById("p-goal");
 const pLanguage = document.getElementById("p-language");
@@ -19,7 +20,6 @@ const saveProfileBtn = document.getElementById("save-profile-btn");
 const clearProfileBtn = document.getElementById("clear-profile-btn");
 
 // Compatibility handles
-const pCountry = pState;
 const pField = pStream;
 const pMarks = document.getElementById("p-marks");
 const pBudget = document.getElementById("p-budget");
@@ -44,6 +44,7 @@ const DEFAULT_PROFILE = {
   stream: "",
   semester_or_year: "",
   state: "",
+  country: "",
   category: "",
   goal: "",
   language: ""
@@ -70,9 +71,6 @@ function loadStoredProfile() {
       }
       if (!profile.stream && (parsed.field || parsed.stream)) {
         profile.stream = String(parsed.field || parsed.stream).trim();
-      }
-      if (!profile.state && (parsed.country || parsed.state)) {
-        profile.state = String(parsed.country || parsed.state).trim();
       }
     }
     return profile;
@@ -118,6 +116,7 @@ function syncInputsWithProfile() {
   if (pStream) pStream.value = currentProfile.stream || "";
   if (pSemesterOrYear) pSemesterOrYear.value = currentProfile.semester_or_year || "";
   if (pState) pState.value = currentProfile.state || "";
+  if (pCountry) pCountry.value = currentProfile.country || "";
   if (pCategory) pCategory.value = currentProfile.category || "";
   if (pGoal) pGoal.value = currentProfile.goal || "";
   if (pLanguage) pLanguage.value = currentProfile.language || "";
@@ -129,6 +128,7 @@ function getProfileFromInputs() {
     stream: (pStream && pStream.value.trim()) || "",
     semester_or_year: (pSemesterOrYear && pSemesterOrYear.value.trim()) || "",
     state: (pState && pState.value.trim()) || "",
+    country: (pCountry && pCountry.value.trim()) || "",
     category: (pCategory && pCategory.value.trim()) || "",
     goal: (pGoal && pGoal.value.trim()) || "",
     language: (pLanguage && pLanguage.value.trim()) || ""
@@ -154,7 +154,6 @@ function renderProfilePills(autoUpdatedFields = []) {
     .map((f) => {
       const s = String(f).toLowerCase();
       if (s === "field") return "stream";
-      if (s === "country") return "state";
       return s;
     });
 
@@ -163,6 +162,7 @@ function renderProfilePills(autoUpdatedFields = []) {
     "stream",
     "semester_or_year",
     "state",
+    "country",
     "category",
     "goal",
     "language"
@@ -222,7 +222,6 @@ function clearProfileField(key) {
     currentProfile[key] = "";
   }
   if (key === "stream") currentProfile.field = "";
-  if (key === "state") currentProfile.country = "";
   saveStoredProfile(currentProfile);
   syncInputsWithProfile();
   renderProfilePills();
@@ -233,7 +232,6 @@ function clearAllProfile() {
     currentProfile[k] = "";
   }
   currentProfile.field = "";
-  currentProfile.country = "";
   saveStoredProfile(currentProfile);
   syncInputsWithProfile();
   renderProfilePills();
@@ -250,7 +248,6 @@ function updateProfileUI(update, triggerPulse = true) {
       const val = rawVal.trim();
       let key = rawKey;
       if (key === "field") key = "stream";
-      if (key === "country") key = "state";
 
       if (val && currentProfile[key] !== val) {
         currentProfile[key] = val;
@@ -878,6 +875,8 @@ function openChat(id) {
   setStatus("");
 
   if (chat.profile) {
+    currentProfile.state = "";
+    currentProfile.country = "";
     updateProfileUI(chat.profile, false);
   }
 
@@ -976,13 +975,15 @@ async function sendMessage(e) {
   try {
     const profilePayload = {
       ...currentProfileSnapshot,
-      country: currentProfileSnapshot.state || currentProfileSnapshot.country || null,
+      country: currentProfileSnapshot.country || null,
       field: currentProfileSnapshot.stream || currentProfileSnapshot.field || null,
     };
 
     const payload = {
-      message: text,
-      messages: requestHistory.slice(-20).map(({ role, content }) => ({ role, content })),
+      messages: requestHistory.slice(-20).map(({ role, content }) => ({
+        role,
+        content: content.length > 2000 ? Array.from(content).slice(0, 2000).join("") : content,
+      })),
       profile: profilePayload,
     };
 
@@ -1030,7 +1031,6 @@ async function sendMessage(e) {
           const val = String(rawVal).trim();
           let key = rawKey;
           if (key === "field") key = "stream";
-          if (key === "country") key = "state";
           if (val) {
             currentProfile[key] = val;
           }
@@ -1191,200 +1191,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderProfilePills();
   renderHistory();
 
-  // Test / screenshot view modes via URL parameter (?view=...)
-  const params = new URLSearchParams(window.location.search);
-  const view = params.get("view");
-  const scrollPos = params.get("scroll"); // "top", "middle", "bottom"
-
-  if (view === "sidebar" || view === "chat" || view === "four_turn_chat" || view === "two_turn_chat" || view === "profile" || view === "mid_reveal" || view === "thinking") {
-    const sampleChats = [
-      {
-        id: "chat_demo_1",
-        title: "Undergraduate CS in Germany",
-        updatedAt: Date.now() - 3600000 * 2, // 2 hours ago -> Today
-        profile: { country: "Germany", level: "UG", field: "Computer Science" },
-        messages: [
-          { role: "user", text: "What are public universities in Germany for CS?" },
-          { role: "bot", text: "TU Munich and RWTH Aachen offer excellent zero-tuition CS programs [1]." }
-        ]
-      },
-      {
-        id: "chat_demo_2",
-        title: "Nursing scholarships Canada",
-        updatedAt: Date.now() - 86400000, // Yesterday
-        profile: { country: "Canada", level: "Diploma", field: "Nursing" },
-        messages: [
-          { role: "user", text: "Scholarships for nursing diplomas in Ontario?" },
-          { role: "bot", text: "Ontario Learn and Stay grant covers full tuition [1]." }
-        ]
-      },
-      {
-        id: "chat_demo_3",
-        title: "Data Science job outlook 2026",
-        updatedAt: Date.now() - 86400000 * 3, // 3 days ago -> Nov 1
-        profile: { country: "India", level: "PG", field: "Data Science" },
-        messages: [
-          { role: "user", text: "Will data science remain in high demand?" },
-          { role: "bot", text: "Yes, BLS projects 15%+ growth across AI and analytics [1]." }
-        ]
-      }
-    ];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sampleChats));
-    renderHistory();
-  }
-
-  if (view === "sidebar") {
-    if (window.innerWidth <= 768) {
-      openSidebar();
-    }
-  } else if (view === "profile") {
-    if (profilePanel) profilePanel.style.transition = "none";
-    if (profileBackdrop) profileBackdrop.style.transition = "none";
-    updateProfileUI({
-      country: "India",
-      level: "12th",
-      field: "CSE",
-      marks: "88%",
-      budget: "Under ₹2L/yr",
-      goal: "Software career",
-      language: "English"
-    }, false);
-    openProfile();
-  } else if (view === "thinking") {
-    activateChat();
-    appendMessage("user", "Compare college diplomas vs university bachelor degrees.");
-    showThinkingIndicator();
-  } else if (view === "chat" || view === "four_turn_chat" || view === "two_turn_chat" || view === "mid_reveal") {
-    activateChat();
-    updateProfileUI({
-      level: "12th",
-      field: "Science",
-      country: "India",
-      marks: "85%"
-    }, false);
-
-    // Turn 1: Career overview (No sources -> Rail stays empty to test consistent 2-col width)
-    const q1 = "What are the key career differences between Computer Science, Information Technology, and Software Engineering?";
-    const a1 = `Here is a high-level summary of these core disciplines:
-
-### Core Disciplines
-* **Computer Science**: Emphasizes computational theory, algorithmic complexity, artificial intelligence, and operating systems fundamentals.
-* **Software Engineering**: Focuses on professional lifecycle development, large-scale architectures, automated testing pipelines, and agile methodologies.
-* **Information Technology**: Centers on network infrastructure, cybersecurity policy, systems administration, and enterprise database reliability.
-
-All three offer strong career prospects depending on whether you enjoy theoretical programming, production systems, or infrastructure management.`;
-
-    // Turn 2: Computing undergraduate pathways with 4-column comparison table + 3 sources
-    const q2 = "What are the best undergraduate pathways in computing, entry requirements, and job outlook?";
-    const a2 = `Here is a comprehensive comparison of undergraduate degree pathways in computing [1]:
-
-### Core Computing Disciplines
-
-| Pathway | Duration | Core Focus Areas | Entry Req |
-| --- | --- | --- | --- |
-| **B.S. Computer Engineering** | 4 Years | Architecture, Hardware-Software Integration, Embedded VLSI | Math, Physics |
-| **B.S. Software Engineering** | 4 Years | System Design, Testing, DevOps, Enterprise Scale | Math, CS |
-| **B.S. Data Science** | 3-4 Years | Applied Statistics, Machine Learning, Analytics Pipeline | Math, Stats |
-| **B.S. Cybersecurity** | 4 Years | Cryptography, Network Defense, Threat Modeling | Math, Networks |
-
-### How to decide
-* Assess your aptitude for physical hardware integration versus pure application software architecture before choosing [1].
-* Check whether target universities require general engineering first-year admission or direct department placement [2].
-
-### Next step
-Review prerequisite coursework in advanced calculus and introductory object-oriented programming [3].`;
-
-    const sources2 = [
-      { label: "OFFICIAL", url: "https://www.bls.gov/ooh/computer-and-information-technology/", title: "US Bureau of Labor Statistics - Occupational Outlook", date: "2026-01-20" },
-      { label: "API", url: "https://api.open-education.gov/v1/degrees", title: "National Education Degree API", date: "2026-02-14" },
-      { label: "VERIFIED", url: "https://education.gov.uk/accreditation", title: "UK Department for Education Directory", date: "2026-03-05" }
-    ];
-
-    // Turn 3: Ontario Diploma vs Degree with table + 6 sources
-    const q3 = "Can you break down diploma vs degree costs and eligibility in Ontario?";
-    const a3 = `Here is a detailed breakdown of college diploma versus university degree pathways in Ontario [1, 2]:
-
-### Ontario Credential Comparison
-
-| Pathway | Eligibility & Marks | Tuition / Year | Key Notes |
-| --- | --- | --- | --- |
-| **Ontario College Diploma** | 12th Science or equivalent, 45% minimum | ₹30-50k/yr equivalent ($16k CAD) | 2-year practical training, co-op available for working-professionals |
-| **Advanced Diploma** | 12th Science, merit-based selection | ₹35-55k/yr equivalent ($18k CAD) | 3-year applied degree pathway with university transfer options |
-| **University Bachelor (Honours)** | 12th Science, 70%+ cutoff | ₹80-120k/yr equivalent ($32k CAD) | 4-year research-focused, mandatory 3-hour lab components |
-| **Post-Graduate Certificate (International)** | UG degree completion | ₹40-60k/yr equivalent ($19k CAD) | 1-year fast-track, permits ≤20 hrs per week off-campus work |
-
-### How to decide
-Consider both your immediate budget and long-term residency plans in Ontario categories [6]. Also check co-op availability across colleges [1][3]; verify employer partnerships directly.
-
-### What to check before choosing
-* Confirm Post-Graduation Work Permit (PGWP) eligibility for each designated learning institution [1].
-* Review provincial credit transfer agreements if you intend to transition from a 2-year diploma to a 4-year university degree later [4].
-
-### Next step
-Schedule an appointment with an academic advisor and prepare your official transcripts [5, 6].`;
-
-    const sources3 = [
-      { label: "OFFICIAL", url: "https://www.ontario.ca/page/ministry-colleges-universities", title: "Ontario Ministry of Colleges and Universities", date: "2026-01-15" },
-      { label: "API", url: "https://ocas.ca/data/colleges", title: "Ontario Colleges Application Services (OCAS)", date: "2026-02-01" },
-      { label: "VERIFIED", url: "https://www.univcan.ca/universities/facts-and-stats/", title: "Universities Canada Institutional Directory", date: "2026-02-28" },
-      { label: "COMMUNITY", url: "https://www.collegesontario.org/student-guide", title: "Colleges Ontario Student Experience Guide", date: "2026-03-01" },
-      { label: "OFFICIAL", url: "https://www.statcan.gc.ca/ooh/graduates", title: "Statistics Canada Graduate Outcomes", date: "2026-03-10" },
-      { label: "OTHER", url: "https://cicic.ca/directory", title: "Canadian Information Centre for International Credentials", date: null }
-    ];
-
-    // Turn 4: International scholarships & PGWP co-op + 4 sources
-    const q4 = "What scholarships and co-op opportunities are available for international students in Canada?";
-    const a4 = `International students have several competitive scholarship programs and co-op employment avenues [1]:
-
-### Key Funding Sources
-* **Provincial Tuition Grants**: Certain in-demand STEM and healthcare diplomas offer targeted bursaries [1].
-* **Entrance Scholarships**: Tier-1 universities award merit-based entrance grants ranging from $2,000 to $10,000 CAD upon admission [2].
-* **Paid Co-Op Work Terms**: 4-month alternating work terms allow students to offset living costs while gaining accredited Canadian industry experience [3].
-
-### Regulatory Reminders
-* Ensure your study permit specifically authorizes co-op work before accepting an offer [3].
-* Verify that your program maintains Post-Graduation Work Permit (PGWP) eligibility following recent regulatory adjustments [4].`;
-
-    const sources4 = [
-      { label: "OFFICIAL", url: "https://www.canada.ca/en/immigration-refugees-citizenship/services/study-canada.html", title: "Immigration, Refugees and Citizenship Canada (IRCC)", date: "2026-02-10" },
-      { label: "API", url: "https://api.edustudy.ca/scholarships", title: "Canada International Education Exchange API", date: "2026-02-18" },
-      { label: "VERIFIED", url: "https://www.co-op.ac.ca/employers", title: "Co-operative Education and Work-Integrated Learning (CEWIL)", date: "2026-02-25" },
-      { label: "COMMUNITY", url: "https://reddit.com/r/ImmigrationCanada", title: "r/ImmigrationCanada Student Visa Experiences", date: "1 week ago" }
-    ];
-
-    if (view === "mid_reveal") {
-      appendMessage("user", q1);
-      appendMessage("bot", a1, null, false);
-      appendMessage("user", q2);
-      appendMessage("bot", a2, sources2, true);
-    } else {
-      appendMessage("user", q1);
-      appendMessage("bot", a1, null, false);
-      appendMessage("user", q2);
-      appendMessage("bot", a2, sources2, false);
-      appendMessage("user", q3);
-      appendMessage("bot", a3, sources3, false);
-      appendMessage("user", q4);
-      appendMessage("bot", a4, sources4, false);
-    }
-
-    // Handle scroll position if specified
-    if (scrollPos === "middle") {
-      setTimeout(() => {
-        if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight / 2;
-      }, 50);
-    } else if (scrollPos === "bottom") {
-      setTimeout(() => {
-        if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
-      }, 50);
-    } else if (scrollPos === "top") {
-      setTimeout(() => {
-        if (messagesEl) messagesEl.scrollTop = 0;
-      }, 50);
-    }
-  }
-
-  // Trigger geometry log for headless testing across all views (wait for slide transitions)
+  // Trigger geometry log for headless testing after the initial render
   setTimeout(() => {
     window.checkLayoutGeometry();
   }, 350);

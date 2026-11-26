@@ -1,27 +1,39 @@
 # Status
 
-**Current review item:** Local topic commits, eligibility/missing-fact wording, and pre-held-out checks
+College capstone demo: an AI counselor for any level, field and country. Facts
+come from sources, not the model's memory. No accounts; chat and profile stay
+in the browser.
 
-The approved `app/` limit is 1,500 Python lines.
+## Run
 
-## Changes for review
-
-- Chat routes accept bounded user/assistant history, keep country vs state/region separate, route per query part, and soften eligibility claims.
-- Added language detection from the latest student turn and stripped tracking parameters from inline links and cited sources.
-- Fixed uncertainty prefix handling (`_UNCERTAINTY_RE`), widened future/conditional eligibility softening, and reinforced third-person authority attribution and scam `Support:` guidance.
-- Indexed approved sources (DGT Craftsmen Training Scheme, Gujarat ACPDC, UPSC 2027 calendar, NIOS 2026-27 prospectus, ICMAI eligibility, NQR, SSC calendar, UGC fake-university list, I4C, PIB 1930, and `india.gov.in` service entry).
-- Candidate diploma source ready for human review before adding: Tripura DEEET-2026 Prospectus (`highereducation.tripura.gov.in`, `Last-Modified` 2026-04-24). ICSI student HTML pages returned empty extracted text.
+`.venv/bin/uvicorn app.main:app --reload --port 8000` (or `python -m uvicorn
+app.main:app --reload`). Run `.venv/bin/python ingest.py` once after `cp
+.env.example .env`. Ollama handles embeddings; keys in `.env`. No commit yet.
 
 ## Verification
 
-- `125 passed` via `.venv/bin/pytest -q` across unit, retrieval, counselor, and eval runner tests.
-- Serper `SEARCH_API_KEY` verified live; offline scam reply (`q09`, `--no-live`) kept all safety steps and cited I4C, PIB 1930, and `india.gov.in`.
-- Four live checks (`q01` after-10th, `q02` Gujarat ACPDC, `q03` NIOS Class 10, `q04` Class 12 CMA) returned clean third-person rules and student-friendly unverified wording.
-- Held-out evaluation intentionally paused awaiting human go-ahead. [Evaluation results](docs/EVAL_RESULTS.md).
-- Size: 1,447 `app/` Python lines, 233 `ingest.py` lines, 353 indexed Chroma chunks.
+116 passed via `.venv/bin/pytest -q`. Regression 15/15 (`docs/regression_after.md`). Size: `app/` 1,321/1,500 lines, `ingest.py` 230, 414 chunks.
+
+## Known gaps
+
+- Thin Gujarat coverage
+- Held-out evaluation not run yet
+- 65 judge flags unreviewed
+
+## Changes for review
+
+- Two-layer reply rules: uncited general guidance vs facts needing a region-correct `[n]` citation; missing facts stated once with the publisher to check.
+- Removed post-generation rewrites from `app/main.py`; only citation renumbering, tracking-link cleanup and source selection remain.
+- `OFFICIAL` now comes only from `config/official_publishers.yaml` (75 domains), never a `.gov`/`.ac` suffix.
+- PDF URLs extract with `pdftotext -layout` (NIOS prospectus 15 → 76 chunks); added route × level × region coverage matrix and offline coverage checker.
+
+## Constraints
+
+Judge baseline blocked by quota (512 calls needed, 50 left); coverage 22/48
+cells meet target, 26 thin (20 Gujarat). Ten proposed sources await approval.
 
 ## Before final submission
 
-- [ ] Approve candidate student-facing diploma source if desired, then run held-out evaluation when ready.
-- [ ] Grade the PRD success criteria and record the live demo.
-- [ ] Review untracked/doc changes and `portal-terraform-aws/` (left uncommitted).
+- [ ] Approve or reject sources in `docs/coverage_matrix.md`.
+- [ ] Review judge flags and run held-out evaluation when authorized.
+- [ ] Review uncommitted changes and `portal-terraform-aws/`; commit after approval.
