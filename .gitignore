@@ -8,3 +8,4 @@ logs/
 # local temp files and scratch
 tmp/
 *.log
+portal-terraform-aws/

@@ -108,9 +108,11 @@ def test_open_ended_non_engineering_query():
     with patch("app.llm.ask") as mock_ask, \
          patch("app.retrieval.retrieve", return_value=([], True)), \
          patch("app.search.web_search", return_value=[]):
+        answer = ("Nursing programs in Canada vary by province. "
+                  "Check the nursing pathways at your preferred schools.")
         mock_ask.side_effect = [
             '{"profile_update": {"country": "Canada", "field": "Nursing", "level": "ug"}, "topic": "admission", "needs_fresh": true, "queries": ["nursing undergraduate programs canada admission"]}',
-            "Nursing programs in Canada vary by province. Check the nursing pathways at your preferred schools.",
+            answer,
         ]
         resp = client.post(
             "/api/chat",
@@ -123,9 +125,8 @@ def test_open_ended_non_engineering_query():
         data = resp.json()
         assert data["profile_update"]["country"] == "Canada"
         assert data["profile_update"]["field"] == "Nursing"
-        assert "I couldn't verify" in data["answer"]
-        assert "Check the nursing pathways" in data["answer"]
-        assert "vary by province" not in data["answer"]
+        assert data["profile_update"]["level"] == "ug"
+        assert data["answer"] == answer
 
 
 def test_ask_raises_upstream_error_when_choices_missing():

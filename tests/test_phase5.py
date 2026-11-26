@@ -164,7 +164,7 @@ def test_answer_no_live_uses_index_only():
          "metadata": {"source_type": "official", "fetched_at": 1700000000,
                       "country": "IN", "source_url": "https://gov.example/fess2", "title": "Fees Two"}},
     ]
-    live_item = {"title": "Latest Fee Update", "url": "https://example.gov.in/fees", "region": "IN",
+    live_item = {"title": "Latest Fee Update", "url": "https://pib.gov.in/fees", "region": "IN",
                  "snippet": "Fees revised.", "date": "2026-10-01", "label": "OFFICIAL"}
 
     with patch("app.llm.plan", return_value={
@@ -184,9 +184,9 @@ def test_answer_no_live_uses_index_only():
         nolive_report = open(out_nolive, encoding="utf-8").read()
 
     assert "Live search: enabled" in live_report
-    assert "https://example.gov.in/fees" in live_report
+    assert "https://pib.gov.in/fees" in live_report
     assert "Live search: disabled" in nolive_report
-    assert "https://example.gov.in/fees" not in nolive_report
+    assert "https://pib.gov.in/fees" not in nolive_report
     assert "https://gov.example/fees" in nolive_report  # answered from the index
 
 

@@ -10,7 +10,8 @@ client = TestClient(app)
 def test_label_source_domains():
     assert sources.label_source("https://www.bls.gov/ooh/computer-and-information-technology/") == "OFFICIAL"
     assert sources.label_source("https://scholarships.gov.in/All-Scholarships") == "OFFICIAL"
-    assert sources.label_source("https://oxford.ac.uk/admissions") == "OFFICIAL"
+    assert sources.label_source("https://oxford.ac.uk/admissions") == "OTHER"
+    assert sources.label_source("https://gujdiploma.admissions.nic.in/admission") == "OFFICIAL"
     assert sources.label_source("https://www.reddit.com/r/cscareerquestions") == "COMMUNITY"
     assert sources.label_source("https://techblog.example.com/careers") == "OTHER"
 
@@ -39,7 +40,7 @@ def test_search_caps_and_empty(monkeypatch):
         mock_post.return_value.status_code = 200
         mock_post.return_value.json.return_value = {
             "organic": [
-                {"title": f"T{i}", "link": f"https://example{i}.gov", "snippet": f"S{i}", "date": "2026-05-01"}
+                {"title": f"T{i}", "link": f"https://www.bls.gov/{i}", "snippet": f"S{i}", "date": "2026-05-01"}
                 for i in range(10)
             ]
         }
@@ -67,9 +68,10 @@ def test_job_outlook_triggers_live_and_preserves_date():
     with patch("app.search.web_search") as mock_search, patch("app.llm.ask") as mock_ask:
         mock_search.return_value = [{
             "title": "Data Scientist Outlook 2026",
-            "url": "https://labour.gov.in/outlook",
+            "url": "https://pib.gov.in/outlook",
             "snippet": "Demand grows 15% with emphasis on ML.",
             "date": "4 months ago",
+            "region": "IN",
             "position": 1,
             "label": "OFFICIAL",
         }]

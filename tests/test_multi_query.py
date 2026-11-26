@@ -16,8 +16,8 @@ import app.search as search
 
 CHUNK = {"id": "c1", "text": "local chunk", "similarity": 0.9,
          "metadata": {"source_type": "official", "source_url": "https://a.gov.in/x",
-                      "title": "Local", "fetched_at": 0}}
-DUP = {"title": "Dup", "url": "https://example.gov.in/a/", "snippet": "same", "label": "OFFICIAL",
+                      "title": "Local", "country": "IN", "fetched_at": 0}}
+DUP = {"title": "Dup", "url": "https://acpc.gujarat.gov.in/a/", "snippet": "same", "label": "OFFICIAL",
        "region": "IN", "date": "2 months ago"}
 
 
@@ -63,19 +63,21 @@ def test_three_parts_reach_retrieval_and_merge_official_regional_results(monkeyp
 
     def live(query, **kwargs):
         live_calls.append(query)
-        return [DUP, dict(DUP, url=f"https://example.gov.in/{query}", snippet=f"passage for {query}"),
-                dict(DUP, url="https://example.gov/wrong", region="US", snippet="wrong region")]
+        return [DUP, dict(DUP, url=f"https://acpc.gujarat.gov.in/{query}", snippet=f"passage for {query}"),
+                dict(DUP, url="https://www.bls.gov/wrong", region="US", snippet="wrong region")]
+
+    reply = "It makes sense to compare both. Check each route with its authority."
 
     def answer(messages, *, system, **kwargs):
         assert all(f"passage for {part}" in system for part in plan["queries"])
-        assert system.count("https://example.gov.in/a/") == 1
+        assert system.count("https://acpc.gujarat.gov.in/a/") == 1
         assert "wrong region" not in system
-        return "Warm: It makes sense to compare both.\nUnverified: how the schedules fit."
+        return reply
 
     monkeypatch.setattr(main.search, "web_search", live)
     monkeypatch.setattr(main.llm, "ask", answer)
     response = main.chat(main.ChatRequest(message="Can I study both routes?", profile={"country": "IN"}))
-    assert response.answer.startswith("It makes sense to compare both.")
+    assert response.answer == reply
     assert local_calls == plan["queries"] and sorted(live_calls) == sorted(plan["queries"])
 
 
@@ -89,12 +91,12 @@ def test_market_query_forces_live_search_with_two_strong_chunks(monkeypatch):
         calls.append(q)
         if q == "q1":
             return [DUP]
-        return [dict(DUP, url="https://example.gov.in/a"), dict(DUP, url="https://example.gov.in/b")]
+        return [dict(DUP, url="https://acpc.gujarat.gov.in/a"), dict(DUP, url="https://acpc.gujarat.gov.in/b")]
 
     resp = _run(monkeypatch, plan, [CHUNK, second], fake_search, answer="Answer [1] and [2].")
     assert calls == ["q1", "q2"]
     urls = [s.url for s in resp.sources]
-    assert urls == ["https://example.gov.in/a/", "https://example.gov.in/b"]
+    assert urls == ["https://acpc.gujarat.gov.in/a/", "https://acpc.gujarat.gov.in/b"]
 
 
 def test_one_search_failure_does_not_kill_the_other(monkeypatch):
@@ -112,8 +114,8 @@ def test_one_search_failure_does_not_kill_the_other(monkeypatch):
 
 def test_job_outlook_uses_only_recent_dated_live_evidence(monkeypatch):
     plan = {"topic": "job_outlook", "search_query": "outlook"}
-    stale = dict(DUP, url="https://example.gov.in/old", date="2 years ago")
-    undated = dict(DUP, url="https://example.gov.in/undated", date=None)
+    stale = dict(DUP, url="https://acpc.gujarat.gov.in/old", date="2 years ago")
+    undated = dict(DUP, url="https://acpc.gujarat.gov.in/undated", date=None)
     resp = _run(monkeypatch, plan, [CHUNK], lambda *args, **kwargs: [stale, undated, DUP],
                 answer="The current evidence is here [1].")
     assert [source.url for source in resp.sources] == [DUP["url"]]
@@ -123,7 +125,7 @@ def test_job_outlook_uses_only_recent_dated_live_evidence(monkeypatch):
 def test_market_query_filters_dates_before_deduplicating_batches(monkeypatch):
     plan = {"topic": "general", "search_query": "first", "market_query": "market"}
     undated = dict(DUP, date=None)
-    blank = dict(DUP, url="https://example.gov.in/blank", snippet=" ")
+    blank = dict(DUP, url="https://acpc.gujarat.gov.in/blank", snippet=" ")
 
     def fake_search(query, **kwargs):
         return [undated, blank] if query == "first" else [DUP]
@@ -187,15 +189,6 @@ def test_two_strong_chunks_skip_live_search_without_market_query(monkeypatch):
     assert calls == []
 
 
-def test_unasked_diploma_advice_is_dropped():
-    answer = "Your PCM is an asset, but a diploma after 12th is not recommended. You enter NDA via UPSC [1]."
-    out = main.drop_unasked_diploma_advice(answer, "How do I enter the NDA after 12th PCM?")
-    assert "diploma after 12th" not in out
-    assert "You enter NDA via UPSC" in out
-    asked = "What about a diploma after 12th PCM?"
-    assert main.drop_unasked_diploma_advice(answer, asked) == answer
-
-
 def test_live_source_tiers():
     rows = [
         {"url": "https://www.bls.gov/outlook", "label": "OTHER"},
@@ -204,14 +197,6 @@ def test_live_source_tiers():
         {"url": "https://reddit.com/r/careers", "label": "COMMUNITY"},
     ]
     assert main.filter_live_results(rows, "US") == [dict(rows[0], label="OFFICIAL")]
-
-
-def test_eligibility_assertions_are_softened():
-    out = main.soften_eligibility(
-        "PCM makes you fully eligible for all wings. You are eligible. You qualify.")
-    assert "fully eligible" not in out
-    assert "You are eligible" not in out
-    assert "You may qualify" in out
 
 
 def test_merge_results_normalizes_before_dedupe():
