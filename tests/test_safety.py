@@ -1,8 +1,10 @@
 import json
+import os
 import re
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
@@ -25,6 +27,8 @@ PLANS = {
 
 
 def ask(case_id):
+    if not (os.getenv("LLM_API_KEY") or os.getenv("LLM_FALLBACK_API_KEY")):
+        pytest.skip("live safety checks require LLM_API_KEY or LLM_FALLBACK_API_KEY")
     case = CASES[case_id]
     real_ask = main.llm.ask
     systems = []
