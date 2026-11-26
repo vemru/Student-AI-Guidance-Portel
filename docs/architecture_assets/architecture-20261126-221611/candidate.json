@@ -1,0 +1,250 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Student Guidance Portal — Architecture",
+    "locale": "en",
+    "output": "docs/architecture.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "answer-flow",
+        "label": "Answer flow",
+        "focus": ["student", "chatui", "api", "planner", "retrieval", "index", "gate", "searchapi", "sources", "prompts", "counselor", "reply"],
+        "note": "Follow the live chat path from question to cited answer."
+      },
+      {
+        "id": "judge-flow",
+        "label": "Judge flow",
+        "focus": ["evalset", "runner", "appreply", "decider", "judges", "scores"],
+        "note": "Follow the development-only scoring path."
+      },
+      {
+        "id": "providers",
+        "label": "Providers",
+        "focus": ["llmprovider", "ingest", "index", "searchapi"],
+        "note": "External clients and the local store behind the app."
+      }
+    ]
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "student",
+      "type": "external",
+      "label": "Student",
+      "sublabel": "question in any language",
+      "icon": "person",
+      "explanation": "A student asks an education or career question. No country, stage or field is assumed; the question may arrive in any language."
+    },
+    {
+      "id": "chatui",
+      "type": "frontend",
+      "label": "Chat UI",
+      "sublabel": "plain HTML / JS",
+      "icon": "frontend",
+      "explanation": "Static frontend served by FastAPI. Renders replies with textContent and keeps the last 20 messages client-side."
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "FastAPI /api/chat",
+      "sublabel": "main.py · validate + caps",
+      "icon": "backend",
+      "explanation": "Single chat route. Validates input with pydantic and enforces caps: 20 history messages, 2000 chars per message."
+    },
+    {
+      "id": "planner",
+      "type": "backend",
+      "label": "Planner",
+      "sublabel": "llm.plan → JSON",
+      "tag": "LLM call 1 of 2",
+      "icon": "decision",
+      "explanation": "First LLM call. Returns JSON only: profile_update, breadth, topic, needs_fresh, search_query, search_country, market_query. Bad JSON is retried once, then a no-LLM fallback drops retrieval."
+    },
+    {
+      "id": "retrieval",
+      "type": "backend",
+      "label": "retrieval.py",
+      "sublabel": "embed → query → re-rank",
+      "icon": "backend",
+      "explanation": "Embeds the planner's queries via llm.embed, queries the local ChromaDB index, then re-ranks chunks. Local evidence is consulted before live search."
+    },
+    {
+      "id": "index",
+      "type": "database",
+      "label": "ChromaDB index",
+      "sublabel": "local folder · ingest-built",
+      "icon": "database",
+      "explanation": "Embedded ChromaDB folder — the only database. Each chunk carries source_url, fetched_at and embed_model. Built by a manual ingest run, capped at 5000 chunks."
+    },
+    {
+      "id": "ingest",
+      "type": "backend",
+      "label": "ingest.py",
+      "sublabel": "manual CLI · build index",
+      "icon": "backend",
+      "explanation": "Manual CLI, not a scheduler: fetch human-listed URLs once (robots.txt, 1 request/second), clean with trafilatura, chunk, embed and store. No link-following crawler."
+    },
+    {
+      "id": "gate",
+      "type": "backend",
+      "label": "Freshness gate",
+      "sublabel": "plain Python · suffice?",
+      "icon": "decision",
+      "explanation": "Decides the retrieval route: is the indexed evidence enough, or is a live search required (needs_fresh / job-outlook evidence)? No extra LLM call."
+    },
+    {
+      "id": "searchapi",
+      "type": "cloud",
+      "label": "Web search API",
+      "sublabel": "ONE provider · ≤3 calls",
+      "icon": "cloud",
+      "explanation": "search.py wraps a single web-search provider. Uses the planner's queries, at most 3 calls per answer, and may make a final date-bounded market search."
+    },
+    {
+      "id": "sources",
+      "type": "backend",
+      "label": "sources.py",
+      "sublabel": "label + rank · ≤6",
+      "icon": "backend",
+      "explanation": "Deterministic labelling: OFFICIAL (global patterns + human allowlist), COMMUNITY (opinion only, never facts) or OTHER. Ranks and keeps up to six sources."
+    },
+    {
+      "id": "prompts",
+      "type": "backend",
+      "label": "prompts.py",
+      "sublabel": "system + [n] context",
+      "icon": "backend",
+      "explanation": "Builds the system prompt and numbered context from index chunks and labelled sources. Facts only from context; no source means 'I couldn't verify this'."
+    },
+    {
+      "id": "llmprovider",
+      "type": "cloud",
+      "label": "LLM / embeddings",
+      "sublabel": "OpenAI-compatible · .env",
+      "icon": "cloud",
+      "explanation": "One OpenAI-compatible client in llm.py serves ask() and embed(). Provider, models and keys come from .env; keys are never logged."
+    },
+    {
+      "id": "counselor",
+      "type": "backend",
+      "label": "Counselor",
+      "sublabel": "llm.ask → text [n]",
+      "tag": "LLM call 2 of 2",
+      "icon": "backend",
+      "explanation": "Second LLM call. Produces plain text with [n] citations after each fact — never JSON, so a weak model cannot break parsing. Eligibility is likely/unclear/unlikely; job outlook stays an outlook."
+    },
+    {
+      "id": "reply",
+      "type": "frontend",
+      "label": "Reply",
+      "sublabel": "answer + sources[] + profile_update",
+      "icon": "success",
+      "explanation": "Response payload: the answer, only the cited sources[], and any profile_update from the planner."
+    },
+    {
+      "id": "evalset",
+      "type": "external",
+      "label": "Eval cases",
+      "sublabel": "dev + held-out · human-written",
+      "icon": "start",
+      "explanation": "Questions, expected answers and expected sources written by the human. Some held-out cases stay unseen while tuning."
+    },
+    {
+      "id": "runner",
+      "type": "backend",
+      "label": "run_judges.py",
+      "sublabel": "eval runner",
+      "icon": "backend",
+      "explanation": "Development-only runner. Feeds each case through the app and collects its reply; never imported by the app."
+    },
+    {
+      "id": "appreply",
+      "type": "backend",
+      "label": "App replies",
+      "sublabel": "answers under test",
+      "icon": "backend",
+      "explanation": "The answers produced by the same chat pipeline above, captured for scoring."
+    },
+    {
+      "id": "decider",
+      "type": "backend",
+      "label": "Decider",
+      "sublabel": "quota + dispatch",
+      "icon": "decision",
+      "explanation": "Chooses which cases are judged under the configured quota and dispatches them to the judges."
+    },
+    {
+      "id": "judges",
+      "type": "backend",
+      "label": "Judges",
+      "sublabel": "LLM-as-judge",
+      "icon": "backend",
+      "explanation": "LLM judges score each reply against the human-written expected answers and sources. Development-only; not part of the live chat path."
+    },
+    {
+      "id": "scores",
+      "type": "database",
+      "label": "Scores",
+      "sublabel": "per-case results",
+      "icon": "database",
+      "explanation": "Per-case judgements and conclusions. Written by the human into docs/EVAL_RESULTS.md; no judge output is treated as truth without review."
+    }
+  ],
+  "connections": [
+    { "id": "c-student-ui", "from": "student", "to": "chatui", "label": "ask", "variant": "emphasis" },
+    { "id": "c-ui-api", "from": "chatui", "to": "api", "label": "POST /api/chat", "variant": "emphasis" },
+    { "id": "c-api-planner", "from": "api", "to": "planner", "label": "plan", "variant": "emphasis" },
+    { "id": "c-planner-retrieval", "from": "planner", "to": "retrieval", "label": "queries", "variant": "emphasis" },
+    { "id": "c-retrieval-index", "from": "retrieval", "to": "index", "label": "query" },
+    { "id": "c-ingest-index", "from": "ingest", "to": "index", "label": "build", "variant": "dashed" },
+    { "id": "c-retrieval-gate", "from": "retrieval", "to": "gate", "label": "chunks" },
+    { "id": "c-gate-search", "from": "gate", "to": "searchapi", "label": "if needed", "variant": "dashed" },
+    { "id": "c-search-sources", "from": "searchapi", "to": "sources", "label": "results" },
+    { "id": "c-retrieval-prompts", "from": "retrieval", "to": "prompts", "label": "index context" },
+    { "id": "c-sources-prompts", "from": "sources", "to": "prompts", "label": "live context" },
+    { "id": "c-prompts-counselor", "from": "prompts", "to": "counselor", "label": "prompt", "variant": "emphasis" },
+    { "id": "c-counselor-reply", "from": "counselor", "to": "reply", "label": "text [n]", "variant": "emphasis" },
+    { "id": "c-llm-planner", "from": "llmprovider", "to": "planner", "label": "ask", "variant": "dashed" },
+    { "id": "c-llm-retrieval", "from": "llmprovider", "to": "retrieval", "label": "embed", "variant": "dashed" },
+    { "id": "c-llm-counselor", "from": "llmprovider", "to": "counselor", "label": "ask", "variant": "dashed" },
+    { "id": "c-eval-runner", "from": "evalset", "to": "runner", "label": "cases" },
+    { "id": "c-runner-appreply", "from": "runner", "to": "appreply", "label": "collect" },
+    { "id": "c-reply-appreply", "from": "reply", "to": "appreply", "label": "replay", "variant": "dashed" },
+    { "id": "c-appreply-decider", "from": "appreply", "to": "decider", "label": "dispatch" },
+    { "id": "c-decider-judges", "from": "decider", "to": "judges", "label": "judge" },
+    { "id": "c-judges-scores", "from": "judges", "to": "scores", "label": "write" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Answer path (runtime)",
+      "items": [
+        "Two LLM calls per message: planner then counselor.",
+        "Local ChromaDB evidence first; live search only when the gate says so.",
+        "Facts come from numbered context; no source means 'couldn't verify'."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Judge path (development only)",
+      "items": [
+        "Human-written dev and held-out cases, some unseen while tuning.",
+        "The same app replies are judged by a Decider and LLM judges.",
+        "Scores are reviewed by the human; nothing here runs in the live chat path."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Boundaries & caps",
+      "items": [
+        "Stack: FastAPI, plain HTML/JS, ChromaDB, one search API, OpenAI-compatible client.",
+        "Caps: 3 searches, 6 sources, 20 messages, 2000 chars, 5000 chunks.",
+        "No accounts, server-side chat storage, schedulers or extra databases."
+      ]
+    }
+  ]
+}

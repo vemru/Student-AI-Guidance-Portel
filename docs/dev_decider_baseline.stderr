@@ -1,0 +1,17 @@
+OpenRouter free requests needed: 32 (Decider 32). Quota left: 49/50.
+primary LLM returned 503 on attempt 1/4
+running 9 cases: ['D15', 'D16', 'D17', 'D18', 'D19', 'D20', 'D21', 'D22', 'D23']
+OpenRouter free requests needed: 32 (Decider 32). Quota left: 35/50.
+running 1 cases: ['D32']
+OpenRouter free requests needed: 32 (Decider 32). Quota left: 3/50.
+Traceback (most recent call last):
+  File "/tmp/opencode/run_dev_subset.py", line 32, in <module>
+    d.dev_baseline(client, key)
+  File "/home/vamshi/Student-AI-Guidance-Portel/evals/decisions.py", line 112, in dev_baseline
+    require_quota([*app_requests(len(cases)), ("Decider", key, len(cases))])
+  File "/home/vamshi/Student-AI-Guidance-Portel/evals/quota.py", line 48, in require_quota
+    budget_check(requests, minimum=minimum)
+  File "/home/vamshi/Student-AI-Guidance-Portel/evals/quota.py", line 42, in budget_check
+    raise ValueError(f"OpenRouter quota cannot fit the run: {required} required, {remaining}/{limit} left.")
+ValueError: OpenRouter quota cannot fit the run: 32 required, 3/50 left.
+OpenRouter free requests needed: 1 (Decider 1). Quota left: 3/50.

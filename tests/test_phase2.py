@@ -1,7 +1,19 @@
+from unittest.mock import Mock
 import pytest
 import ingest
 import app.retrieval as retrieval
 import app.store as store
+
+
+@pytest.fixture
+def indexed_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "INDEX_DIR", str(tmp_path))
+    monkeypatch.setattr(store, "_client", None)
+    monkeypatch.setattr(store, "_collection", None)
+    monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    source = {"id": "fixture", "url": "https://example.org/guide", "ttl_days": 60}
+    ingest.index_source(source, "Sample source content", "Guide", "fixture-hash")
+    return source
 
 
 def test_chunking_and_headers():
@@ -13,28 +25,16 @@ def test_chunking_and_headers():
     assert chunks[1].startswith("Title · IN · admission\n\nword word")
 
 
-@pytest.fixture
-def seeded_index(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "INDEX_DIR", str(tmp_path / "index"))
-    monkeypatch.setattr(store, "_client", None)
-    monkeypatch.setattr(store, "_collection", None)
-    monkeypatch.setattr(retrieval.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
-    source = {"id": "sample", "url": "https://example.gov/sample", "country": "CA"}
-    ingest.index_source(source, "Sample source text " * 12, "Sample", "a" * 64)
-    return source
-
-
-def test_metadata_present(seeded_index):
+def test_metadata_present(indexed_page):
     chunks = store.query_chunks([0.1] * 8, n_results=1)
-    assert len(chunks) == 1
     meta = chunks[0]["metadata"]
-    required_keys = {
-        "source_id", "source_url", "title", "source_type",
-        "country", "topic", "level", "language", "published_at",
-        "fetched_at", "content_hash", "embed_model",
-    }
-    assert required_keys <= meta.keys()
-    assert meta["source_url"] == seeded_index["url"]
+    required_keys = [
+            "source_id", "source_url", "title", "source_type",
+            "country", "topic", "level", "language", "published_at",
+            "fetched_at", "content_hash", "embed_model", "ttl_days"
+    ]
+    assert set(required_keys) <= meta.keys()
+    assert meta["ttl_days"] == indexed_page["ttl_days"]
 
 
 def test_rerank_scoring_order():
@@ -45,9 +45,21 @@ def test_rerank_scoring_order():
     assert score_high > score_low
 
 
-def test_filter_fallback_on_few_results(seeded_index):
-    chunks, _ = retrieval.retrieve("sample source", country="DE")
-    assert [chunk["metadata"]["source_url"] for chunk in chunks] == [seeded_index["url"]]
+def test_filter_fallback_on_few_results(indexed_page):
+    chunks, _ = retrieval.retrieve("international classifications", country="NON_EXISTENT_COUNTRY")
+    assert chunks[0]["metadata"]["source_url"] == indexed_page["url"]
+
+
+def test_alternate_query_preserves_the_strongest_match(monkeypatch):
+    guide = {"id": "guide", "similarity": 0.88, "metadata": {"source_url": "https://example.org/guide"}}
+    overview = {"id": "overview", "similarity": 0.64, "metadata": {"source_url": "https://example.org/overview"}}
+    query = Mock(side_effect=[[guide, overview], [{**guide, "similarity": 0.32}]])
+    monkeypatch.setattr(retrieval.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    monkeypatch.setattr(store, "query_chunks", query)
+
+    chunks, _ = retrieval.retrieve("engineering application criteria", alt_query="how do I apply?")
+
+    assert [(chunk["id"], chunk["similarity"]) for chunk in chunks] == [("guide", 0.88), ("overview", 0.64)]
 
 
 def test_context_building():
@@ -65,50 +77,77 @@ def test_context_building():
     assert "[1] National Scholarships" in ctx
     assert len(sources) == 1
     assert sources[0]["url"] == "https://scholarships.gov.in/All-Scholarships"
+    assert "last checked 2023-11-14" in ctx
+    assert "published 2023-11-14" not in ctx
 
 
-def test_content_hash_skip(seeded_index):
-    assert store.get_existing_hash(seeded_index["url"]) == "a" * 64
+def test_numbered_context_keeps_two_passages_from_the_same_page():
+    guide = {"source_url": "https://example.org/guide", "source_type": "official", "fetched_at": 1700000000}
+    chunks = [
+        {"text": "The guide explains who can apply.", "metadata": guide},
+        {"text": "An unrelated result.", "metadata": {"source_url": "https://example.org/other"}},
+        {"text": "The next section explains how to apply.", "metadata": guide},
+    ]
+
+    context, sources = retrieval.build_numbered_context(chunks, max_sources=1)
+
+    assert [source["url"] for source in sources] == [guide["source_url"]]
+    assert "The guide explains who can apply.\n\nThe next section explains how to apply." in context
+    assert "An unrelated result." not in context
 
 
-def test_optional_lookup_failures_keep_primary_chunks(seeded_index, monkeypatch):
-    primary = store.query_chunks([0.1] * 8)
+def test_numbered_context_keeps_different_indexed_versions_separate():
+    url = "https://example.org/guide"
+    chunks = [
+        {"text": "The selected version of the guide.", "metadata": {"source_url": url, "content_hash": "current"}},
+        {"text": "The superseded version of the guide.", "metadata": {"source_url": url, "content_hash": "prior"}},
+    ]
 
-    def query(embedding, n_results, where):
-        if where is None:
-            raise RuntimeError("unfiltered lookup unavailable")
-        return primary
+    context, sources = retrieval.build_numbered_context(chunks)
 
-    def embed(texts):
-        if texts == ["alternate"]:
-            raise RuntimeError("alternate embedding unavailable")
-        return [[0.1] * 8]
-
-    monkeypatch.setattr(store, "query_chunks", query)
-    monkeypatch.setattr(retrieval.llm, "embed", embed)
-    chunks, needs_live = retrieval.retrieve("primary", country="CA", alt_query="alternate")
-    assert chunks[0]["metadata"]["source_url"] == seeded_index["url"]
-    assert needs_live
+    assert [source["url"] for source in sources] == [url]
+    assert "The selected version" in context
+    assert "The superseded version" not in context
 
 
-def test_unchanged_ingest_refreshes_metadata_without_embedding(seeded_index, monkeypatch):
-    import hashlib
+def test_failed_index_write_preserves_old_chunks(monkeypatch):
+    collection = Mock()
+    collection.get.return_value = {"ids": ["fixture_0", "fixture_1"]}
+    collection.count.return_value = 2
+    collection.upsert.side_effect = RuntimeError("index write failed")
+    monkeypatch.setattr(store, "get_collection", lambda: collection)
+    monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    source = {"id": "fixture", "url": "https://example.org/guide"}
+    with pytest.raises(RuntimeError, match="index write failed"):
+        ingest.index_source(source, "Sample source content", "Guide", "new-hash")
+    collection.delete.assert_not_called()
 
-    text = "Sample source text " * 12
-    source = {**seeded_index, "ttl_days": 90}
-    monkeypatch.setattr(ingest.time, "time", lambda: 1_700_000_000)
-    ingest.index_source(source, text, "Sample", hashlib.sha256(text.encode()).hexdigest())
-    monkeypatch.setattr(ingest.time, "time", lambda: 1_710_000_000)
-    monkeypatch.setattr(ingest.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(ingest.yaml, "safe_load", lambda file: [source])
-    monkeypatch.setattr(ingest, "is_allowed_by_robots", lambda url: True)
-    monkeypatch.setattr(ingest, "fetch_text_and_title", lambda url: (text, "Sample"))
-    calls = []
-    monkeypatch.setattr(ingest.llm, "embed", lambda texts: calls.append(texts))
 
-    ingest.run()
-    metadata = store.query_chunks([0.1] * 8)[0]["metadata"]
-    assert metadata["fetched_at"] == 1_710_000_000
-    assert metadata["ttl_days"] == 90
-    assert metadata["source_id"] == source["id"]
-    assert calls == []
+def test_unchanged_source_advances_last_checked_without_reembedding(indexed_page):
+    metadata = {"fetched_at": 1800000000, "ttl_days": 90}
+    assert store.refresh_unchanged_source(indexed_page["url"], indexed_page["id"],
+                                          "fixture-hash", ingest.llm.EMBED_MODEL, metadata)
+    stored = store.query_chunks([0.1] * 8, n_results=1)[0]["metadata"]
+    assert stored["fetched_at"] == 1800000000
+    assert stored["ttl_days"] == 90
+    assert stored["content_hash"] == "fixture-hash"
+
+
+def test_index_limit_preserves_previous_chunks(indexed_page, monkeypatch):
+    monkeypatch.setattr(store, "MAX_CHUNKS", 1)
+    ingest.index_source(indexed_page, "Replacement source content", "Guide", "replacement-hash")
+
+    with pytest.raises(ValueError, match="index limit"):
+        ingest.index_source(indexed_page, "sample content " * 300, "Guide", "large-hash")
+
+    chunks = store.query_chunks([0.1] * 8)
+    assert len(chunks) == 1
+    assert chunks[0]["metadata"]["content_hash"] == "replacement-hash"
+
+
+def test_unavailable_index_requests_live_search_on_each_call(monkeypatch):
+    monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    unavailable = Mock(side_effect=[RuntimeError("index unavailable"), AttributeError("index uninitialized")])
+    monkeypatch.setattr(store, "query_chunks", unavailable)
+    for _ in range(2):
+        assert retrieval.retrieve("study options", country="CA") == ([], True)

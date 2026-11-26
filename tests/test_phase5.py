@@ -35,13 +35,13 @@ def test_retrieval_eval_full_ablation_cells():
     expected = {
         "text": "official outlook text",
         "similarity": 0.25,
-        "metadata": {"source_type": "official", "fetched_at": now,
+        "metadata": {"source_type": "official", "fetched_at": now, "country": "US",
                      "source_url": "https://gov.example/outlook", "title": "Outlook"},
     }
     distractors = [{
         "text": f"distractor {i}",
         "similarity": 0.30,
-        "metadata": {"source_type": "official", "fetched_at": fresh_old,
+        "metadata": {"source_type": "official", "fetched_at": fresh_old, "country": "US",
                      "source_url": f"https://example{i}.gov/page", "title": f"D{i}"},
     } for i in range(6)]
 
@@ -73,7 +73,7 @@ def test_retrieval_no_live_skips_search_entirely():
     chunks = [{
         "text": "official outlook text",
         "similarity": 0.9,
-        "metadata": {"source_type": "official", "fetched_at": now,
+        "metadata": {"source_type": "official", "fetched_at": now, "country": "US",
                      "source_url": "https://gov.example/outlook", "title": "Outlook"},
     }]
     questions = [{"id": "q1", "question": "job outlook check", "country": "US",
@@ -99,10 +99,10 @@ def test_answer_report_contains_answer_sources_and_latency():
     chunks = [
         {"text": "Chunk one about study paths.", "similarity": 0.9,
          "metadata": {"source_type": "official", "fetched_at": 1700000000,
-                      "source_url": "https://gov.example/one", "title": "Page One"}},
+                      "country": "US", "source_url": "https://gov.example/one", "title": "Page One"}},
         {"text": "Chunk two about study paths.", "similarity": 0.85,
          "metadata": {"source_type": "api", "fetched_at": 1700000000,
-                      "source_url": "https://api.example/two", "title": "Page Two"}},
+                      "country": "US", "source_url": "https://api.example/two", "title": "Page Two"}},
     ]
 
     with patch("app.llm.plan", return_value={
@@ -135,7 +135,7 @@ def test_answer_report_records_llm_errors_and_continues():
     chunks = [{
         "text": "chunk", "similarity": 0.9,
         "metadata": {"source_type": "official", "fetched_at": 1700000000,
-                     "source_url": "https://gov.example/one", "title": "Page One"},
+                     "country": "US", "source_url": "https://gov.example/one", "title": "Page One"},
     }]
 
     with patch("app.llm.plan", return_value={
@@ -155,16 +155,16 @@ def test_answer_report_records_llm_errors_and_continues():
 
 
 def test_answer_no_live_uses_index_only():
-    questions = [{"id": "q1", "question": "What are the fees for this course?"}]
+    questions = [{"id": "q1", "question": "What are the fees for this course?", "profile": {"country": "IN"}}]
     chunks = [
         {"text": "Chunk one about fees.", "similarity": 0.9,
          "metadata": {"source_type": "official", "fetched_at": 1700000000,
-                      "source_url": "https://gov.example/fees", "title": "Fees Page"}},
+                      "country": "IN", "source_url": "https://gov.example/fees", "title": "Fees Page"}},
         {"text": "Chunk two about fees.", "similarity": 0.85,
          "metadata": {"source_type": "official", "fetched_at": 1700000000,
-                      "source_url": "https://gov.example/fess2", "title": "Fees Two"}},
+                      "country": "IN", "source_url": "https://gov.example/fess2", "title": "Fees Two"}},
     ]
-    live_item = {"title": "Latest Fee Update", "url": "https://news.example/fees",
+    live_item = {"title": "Latest Fee Update", "url": "https://pib.gov.in/fees", "region": "IN",
                  "snippet": "Fees revised.", "date": "2026-10-01", "label": "OFFICIAL"}
 
     with patch("app.llm.plan", return_value={
@@ -184,9 +184,9 @@ def test_answer_no_live_uses_index_only():
         nolive_report = open(out_nolive, encoding="utf-8").read()
 
     assert "Live search: enabled" in live_report
-    assert "https://news.example/fees" in live_report
+    assert "https://pib.gov.in/fees" in live_report
     assert "Live search: disabled" in nolive_report
-    assert "https://news.example/fees" not in nolive_report
+    assert "https://pib.gov.in/fees" not in nolive_report
     assert "https://gov.example/fees" in nolive_report  # answered from the index
 
 
@@ -218,7 +218,7 @@ def test_stop_on_error_halts_run_and_counts_llm_calls(capsys):
     chunks = [{
         "text": "chunk", "similarity": 0.9,
         "metadata": {"source_type": "official", "fetched_at": 1700000000,
-                     "source_url": "https://gov.example/one", "title": "Page One"},
+                     "country": "US", "source_url": "https://gov.example/one", "title": "Page One"},
     }]
 
     with patch("app.llm.plan", return_value={
@@ -244,17 +244,17 @@ def test_extract_profile_updates_full_example():
     msg = "I am in 5th sem diploma computer engineering in Gujarat from SEBC category looking for lateral entry"
     profile, updated_fields = extract_profile_updates(msg)
 
-    assert profile.level == "Diploma"
-    assert profile.stream == "Computer Engineering"
-    assert profile.semester_or_year == "5th Sem"
+    assert profile.level == ""
+    assert profile.stream == ""
+    assert profile.semester_or_year == ""
     assert profile.state == "Gujarat"
     assert profile.category == "OBC/SEBC"
     assert profile.goal == "Lateral Entry (D2D)"
-    assert set(updated_fields) == {"level", "stream", "semester_or_year", "state", "category", "goal"}
+    assert set(updated_fields) == {"state", "category", "goal"}
 
     # Test sequential update / merge with existing profile
     msg2 = "Looking for scholarships in Maharashtra"
-    profile2, updated2 = extract_profile_updates(msg2, current=profile)
+    profile2, updated2 = extract_profile_updates(msg2, current=StudentProfile(level="Diploma", stream="Computer Engineering"))
     assert profile2.state == "Maharashtra"
     assert profile2.goal == "Scholarships"
     assert profile2.level == "Diploma"  # preserved
@@ -313,7 +313,10 @@ def test_build_contextual_query():
 
 def test_chat_endpoint_profile_auto_detection():
     # Test /chat endpoint handles profile auto-detection and returns profile + auto_updated_fields
-    with patch("app.llm.ask", return_value="Here is your lateral entry guidance [1]."), \
+    plan = ('{"question_breadth":"specific","search_query":"lateral entry",'
+            '"profile_update":{"level":"Diploma","field":"Computer Engineering","semester_or_year":"5th Sem",'
+            '"state":"Gujarat","category":"OBC/SEBC","goal":"Lateral Entry (D2D)"}}')
+    with patch("app.llm.ask", side_effect=[plan, "Here is your lateral entry guidance [1]."]), \
          patch("app.llm.embed", return_value=[[0.1] * 8]), \
          patch("app.store.query_chunks", return_value=[]), \
          patch("app.search.web_search", return_value=[]):

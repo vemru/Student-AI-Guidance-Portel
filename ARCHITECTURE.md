@@ -6,7 +6,7 @@ Small on purpose. Data details live in `DATA_PLAN.md`; this file is the code lay
 
 ```
 Chat UI ──POST /api/chat {messages, profile}──▶ FastAPI (main.py)
-   1. PLANNER  llm.ask (small, returns JSON) → {profile_update, topic, needs_fresh, queries[≤3]}
+   1. PLANNER  llm.plan (returns JSON) → profile updates, search country, queries, freshness
    2. RETRIEVE retrieval.py ─▶ llm.embed() ─▶ store.py (ChromaDB)   ← index built by ingest.py
    3. GATE     plain Python: is the index enough, or do we need live search?
    4. LIVE     search.py (planner's queries, ≤3 calls) ─▶ sources.py (label + rank)   [only if gate says so]
@@ -18,10 +18,11 @@ Order matters: **database first, live search second.** Two LLM calls per message
 
 ### Planner (step 1)
 - Input: the last ~4 messages + the current profile. Output JSON only:
-  `{"profile_update": {...}, "topic": "...", "needs_fresh": true/false, "queries": ["...", "..."]}`
-- `profile_update` picks up anything new the student said (country, level, field, marks, budget, goal, language). It also tells us the country for filtering.
-- `queries`: 1–3 short search queries written the way the official sites would phrase them (target country's language if helpful, include country, level, field and the current year). This solves raw Hindi/Gujarati chat text making bad search queries.
-- Parsing (`llm.py`, one small helper): ask for JSON, strip ``` fences, take the first `{...}`, `json.loads`. If it fails, retry once. If it still fails, **fallback with no LLM**: `queries = [country + level + field + last user message (cut to 200 chars)]`, `profile_update = {}`. Never crash because of bad JSON.
+  `{"profile_update": {...}, "question_breadth": "broad|specific", "missing_info": [], "topic": "...", "needs_fresh": true/false, "search_query": "...", "search_country": null, "market_query": "..."}`
+- Breadth and up to two relevant unknowns guide the counselor's choice between an options map and a focused answer.
+- `profile_update` records newly stated profile details. The question's `search_country` takes precedence for retrieval when the student asks about a different country.
+- `search_query` targets the official authority. An optional `market_query` targets recent labor data, and the app can make a final date-bounded search when earlier market results provide no usable evidence.
+- Parsing (`llm.py`): strip fences and parse the JSON. After a failed parse, retry once. If the planner still fails, send the chat to the counselor without retrieval or profile updates.
 - Only the planner returns JSON. The final answer is **plain text** with `[n]` markers, so a weak or free model can't break it by wrapping JSON in backticks.
 
 ## 2. Repo structure
@@ -35,7 +36,7 @@ student-guidance-portal/
 │   ├── models.py      # Profile, ChatRequest, ChatResponse, Source, Chunk
 │   ├── prompts.py     # system prompt (heart of the project)
 │   ├── llm.py         # two functions: ask(...) and embed(texts), same OpenAI-compatible client
-│   ├── store.py       # thin ChromaDB wrapper: upsert / query / delete_by_url
+│   ├── store.py       # ChromaDB queries and safe index replacement
 │   ├── retrieval.py   # embed → query → re-rank → freshness gate
 │   ├── search.py      # ONE function: web_search(query) -> results (ONE provider)
 │   └── sources.py     # label_source(url), rank, BLOCKED/COMMUNITY domain lists
@@ -56,10 +57,12 @@ LLM_BASE_URL=        # e.g. OpenRouter or Gemini's OpenAI-compatible endpoint (c
 LLM_API_KEY=
 LLM_MODEL=
 PLANNER_MODEL=       # optional cheaper model for the planner call; defaults to LLM_MODEL
+LLM_FALLBACK_BASE_URL=
+LLM_FALLBACK_API_KEY=
+LLM_FALLBACK_MODEL=
 EMBED_BASE_URL=      # may equal LLM_BASE_URL
 EMBED_API_KEY=
 EMBED_MODEL=         # ONE model; changing it means re-ingesting everything
-EMBED_DIM=           # optional, if the model supports reduced dimensions
 SEARCH_API_KEY=
 BLOCKED_DOMAINS=     # comma list, e.g. reddit.com to hide it entirely
 ```
@@ -69,7 +72,7 @@ BLOCKED_DOMAINS=     # comma list, e.g. reddit.com to hide it entirely
 - `OFFICIAL`: **global patterns** for government and education domains (e.g. `.gov`, `.gov.xx`, `.gob.xx`, `.go.xx`, `.nic.in`, `.edu`, `.edu.xx`, `.ac.xx`) plus a human-maintained allowlist (exam bodies, labour-statistics offices, regulators from any country). No default country.
 - `COMMUNITY`: forums/social (e.g. reddit.com) — **links + search snippet only**, never ingested or embedded, never used for facts.
 - `OTHER`: everything else (news, blogs, coaching sites).
-- Every result keeps its published date when available. Ranking: official first, then newer, then others. For job-outlook questions prefer the last 12 months. Max 6 sources into the LLM.
+- The chat route selects official live results for the question's jurisdiction or global scope. It keeps available publication dates and requires recent dated live evidence for job outlook. The counselor receives up to six sources.
 
 ## 5. Prompt rules (`prompts.py`)
 
@@ -81,7 +84,7 @@ BLOCKED_DOMAINS=     # comma list, e.g. reddit.com to hide it entirely
 6. COMMUNITY items are opinions: say "some students report…", never as fact.
 7. Eligibility: likely / unclear / unlikely + the quoted criterion. Never "you are eligible".
 8. **Job outlook**: demand trend, evidence with dates, in-demand skills, risks, alternatives, confidence. An outlook, never a promise.
-9. Reply in the student's language.
+9. Accept questions in any language and reply in English.
 10. Distress → warmth first, then practical options; suggest a trusted person or counselor.
 11. Warn about agents who take money for guaranteed admission/scholarships.
 12. Answer in plain text (no JSON). Put the citation number in square brackets right after each fact, like [2]. The backend reads those markers to build `sources[]`.
@@ -100,7 +103,7 @@ BLOCKED_DOMAINS=     # comma list, e.g. reddit.com to hide it entirely
 
 ## 7. Failure behaviour and caps
 
-- Embedding/search/LLM failure → friendly error; if only search fails, answer from the index and say live data was unavailable; no stack traces to users.
+- Embedding or index failures trigger live search. If search fails, the counselor can use the remaining index evidence. If both chat providers fail, the API returns a retryable error.
 - Planner returns bad JSON → retry once, then the no-LLM fallback in §1. Never crash.
 - No source → honest "couldn't verify" (test it).
 - Caps: 3 searches/answer, 6 sources, 20 history messages, 2,000 chars/message, 5,000 chunks in the index.

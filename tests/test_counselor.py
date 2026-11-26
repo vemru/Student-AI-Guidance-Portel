@@ -1,4 +1,6 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from datetime import date
+import pytest
 
 import app.main as main
 import app.prompts as prompts
@@ -10,7 +12,55 @@ client = TestClient(app)
 PLAN = {"profile_update": {}, "topic": "general", "needs_fresh": False, "queries": ["options"]}
 
 
-def chat(message, answer, search_results=None, history=None):
+@pytest.mark.parametrize(("question", "language", "reply"), [
+    ("Should I pay this agent for a guaranteed seat?", "English", "Keep your payment details private."),
+    ("क्या मुझे बीकॉम करना चाहिए?", "Hindi", "अपने लक्ष्य के हिसाब से विकल्प देखें।"),
+    ("મારે કયો અભ્યાસક્રમ પસંદ કરવો જોઈએ?", "Gujarati", "તમારા લક્ષ્ય પ્રમાણે વિકલ્પ જુઓ."),
+    ("Mujhe B.Com karna chahiye ya CA ki preparation karun?", "Hinglish", "Dono options ka schedule compare karo."),
+])
+def test_chat_uses_question_language_over_profile_and_sources(monkeypatch, question, language, reply):
+    monkeypatch.setattr(main.llm, "plan", lambda *args: PLAN)
+    monkeypatch.setattr(main.retrieval, "retrieve", lambda **kwargs: ([], True))
+    monkeypatch.setattr(main, "filter_live_results", lambda results, country: results)
+    monkeypatch.setattr(main.search, "web_search", lambda *args, **kwargs: [
+        {"title": "입학 안내", "snippet": "입학에 필요한 서류를 확인하세요.", "url": "https://example.gov/admissions", "region": "GLOBAL"}
+    ])
+
+    def answer(messages, *, system, temperature):
+        assert f"Reply in {language}." in system
+        assert "입학에 필요한 서류를 확인하세요." in system
+        return reply
+
+    monkeypatch.setattr(main.llm, "ask", answer)
+    response = client.post("/api/chat", json={"message": question, "profile": {"language": "Korean"}})
+    assert response.status_code == 200
+    assert response.json()["answer"] == reply
+
+
+def test_reply_removes_tracking_from_inline_links_and_sources(monkeypatch):
+    url = "https://example.gov/admissions?id=7&utm_source=mail&oai_link_source=chat#requirements"
+    phone = "[Call](tel:+9112345?oai_link_source=chat)"
+    monkeypatch.setattr(main.retrieval, "build_numbered_context", lambda *args, **kwargs: (
+        "Evidence", [{"id": "s1", "title": "Admissions guide", "url": url}],
+    ))
+    result = chat("Where is the admissions guide?", f"Open the guide at {url} [1]. {phone}")
+    clean = "https://example.gov/admissions?id=7#requirements"
+    assert clean in result["answer"] and "[Call](tel:+9112345)" in result["answer"]
+    assert result["sources"][0]["url"] == clean
+    assert "oai_link_source" not in str(result) and "utm_source" not in str(result)
+
+
+def test_prompts_keep_distress_and_scam_guidance_distinct():
+    prompt = prompts.COUNSELOR_SYSTEM_PROMPT
+    assert "do not repeat the student's words" in prompt
+    assert "End with a gentle invitation to keep talking" in prompt
+    assert "You were right to check before paying" in prompt
+    assert "Tell them not to pay the agent" in prompt
+    assert "Give an official national cybercrime portal or financial-fraud helpline only when a retrieved official passage establishes its name and number" in prompt
+    assert "never guess a contact" in prompt
+
+
+def chat(message, answer, search_results=None, history=None, profile=None):
     effects = answer if isinstance(answer, list) else [answer]
     with patch("app.llm.plan", return_value=PLAN), \
          patch("app.llm.ask", side_effect=effects), \
@@ -19,87 +69,168 @@ def chat(message, answer, search_results=None, history=None):
          patch("app.search.web_search", return_value=search_results or []):
         resp = client.post("/api/chat", json={
             "messages": [*(history or []), {"role": "user", "content": message}],
-            "profile": {}})
+            "profile": profile or {}})
     assert resp.status_code == 200
     return resp.json()
 
 
-def test_diploma_advice_is_verdict_first_without_table():
-    mock_answer = (
-        "Verdict: generally NOT recommended — a diploma after 12th PCM is largely redundant.\n\n"
-        "The trade-off: it delays your B.Tech by a year.\n\n"
-        "| Option | Trade-off |\n|---|---|\n| 3-year diploma | blocks NDA direct entry [1] |\n"
-        "| Direct B.Tech | faster, keeps NDA open [2] |"
-    )
-    data = chat("what about doin diploma?", mock_answer)
-    answer = data["answer"].lower()
-    assert "verdict" in answer or "trade-off" in answer or "redundant" in answer
-    assert "|" not in data["answer"]
-    assert "|---" not in data["answer"]
-
-
 def test_india_query_filters_foreign():
-    mock_answer = (
-        "Verdict: after 12th science, engineering is a solid path.\n\n"
-        "An option students hear about: moving to Canada — fees around CAD 20k [1].\n\n"
-        "Next step: check your JEE preparation [2]."
-    )
     foreign = {"title": "Study in Canada", "url": "https://www.educanada.ca/programs",
                "snippet": "Tuition counted in CAD.", "date": "2026-05-01", "label": "OFFICIAL"}
-    data = chat("what should i do after 12th science in India?", mock_answer, search_results=[foreign])
-    blob = str(data)
-    assert "canada" not in blob.lower()
-    assert "cad" not in blob.lower()
-    assert data["sources"] == []
+    plan = {**PLAN, "profile_update": {"country": "IN"}}
+    with patch("app.llm.plan", return_value=plan), \
+         patch("app.retrieval.retrieve", return_value=([], True)), \
+         patch("app.search.web_search", return_value=[foreign]), \
+         patch("app.llm.ask", return_value="What subjects do you enjoy?") as ask:
+        resp = client.post("/api/chat", json={"message": "What should I study in India?"})
+    assert resp.status_code == 200
+    assert "educanada.ca" not in ask.call_args.kwargs["system"]
+    assert resp.json()["sources"] == []
 
 
-def test_sparse_profile_gets_diagnostic_questions():
-    data = chat("should I do engineering?", "Engineering is a broad field with many branches.")
-    assert data["answer"].strip().endswith("?")
-    assert "marks" in data["answer"].lower()
-    assert "stream" in data["answer"].lower()
+def test_broad_plan_reaches_counselor_and_keeps_its_questions():
+    answer = "\n".join([
+        "You have time to explore the kind of schoolwork you want.",
+        *["- " + " ".join(["example"] * 47)] * 3,
+        "",
+        "Which subjects do you look forward to?",
+    ])
+    # The repeated lines are separated by distinct route labels.
+    answer = answer.replace("- example", "- School", 1).replace("- example", "- Vocational", 1)
+    raw = ('{"question_breadth": "broad", "missing_info": ["location", "board"], '
+           '"profile_update": {"level": "secondary"}, "search_query": "", "market_query": ""}')
+    with patch("app.llm.ask", side_effect=[raw, answer]) as ask, \
+         patch("app.retrieval.retrieve", return_value=([], False)) as retrieve, \
+         patch("app.search.web_search", return_value=[]):
+        resp = client.post("/api/chat", json={"message": "What should I study next after secondary school?"})
+    assert resp.status_code == 200
+    retrieve.assert_called_once()
+    assert "secondary school" in retrieve.call_args.kwargs["query"]
+    assert ask.call_count == 2
+    system = ask.call_args.kwargs["system"]
+    assert '"question_breadth": "broad"' in system
+    assert '"missing_info": ["location", "board"]' in system
+    assert resp.json()["answer"].endswith("Which subjects do you look forward to?")
 
 
-def test_guard_helpers_classify():
-    assert main.is_general_advice("what about doin diploma?")
-    assert main.is_general_advice("should I do engineering?")
-    assert not main.is_general_advice("what are the fees?")
-    assert not main.is_general_advice("compare fees for JNTUH and OU")
-    stripped = main.strip_tables("Intro\n\n| A | B |\n|---|---|\n| 1 | 2 |")
-    assert "Intro" in stripped and "|" not in stripped
-    assert main.is_foreign_result({"url": "https://www.studyincanada.ca/x", "title": "t", "snippet": "s"})
-    assert main.is_foreign_result({"url": "https://jee.nic.in/x", "title": "Canada guide", "snippet": "s"})
-    assert not main.is_foreign_result({"url": "https://jee.nic.in/x", "title": "JEE Main 2026", "snippet": "official"})
+def test_option_named_in_message_does_not_become_student_profile():
+    raw = ('{"question_breadth": "broad", "missing_info": ["interests"], '
+           '"search_query": "", "market_query": ""}')
+    message = "A friend took a diploma in accounting. I have no idea what to study."
+    with patch("app.llm.ask", side_effect=[raw, "What kind of work do you enjoy?"]) as ask:
+        resp = client.post("/api/chat", json={"message": message})
+    assert resp.status_code == 200
+    planner_payload = ask.call_args_list[0].args[0][1]["content"]
+    assert '"level": "Diploma"' not in planner_payload
+    assert "Level: Diploma" not in ask.call_args.kwargs["system"]
+    assert resp.json()["profile"]["level"] == ""
+    assert resp.json()["profile"]["stream"] == ""
+
+
+def test_planner_updates_reach_the_profile_panel_without_stale_aliases():
+    plan = ('{"question_breadth": "broad", "search_query": "", "market_query": "", '
+            '"profile_update": {"field": "Design", "country": "IN", "state": "Gujarat"}}')
+    payload = {"message": "I now study design in Gujarat.",
+               "profile": {"state": "Delhi", "stream": "Science", "field": "Science", "country": "Delhi"}}
+    with patch("app.llm.ask", side_effect=[plan, "What would you like to explore?"]) as ask:
+        resp = client.post("/api/chat", json=payload)
+    assert resp.status_code == 200
+    profile = resp.json()["profile"]
+    assert profile["stream"] == "Design"
+    assert profile["state"] == "Gujarat"
+    assert profile["country"] == "IN"
+    assert "field" not in profile
+    assert "Stream: Science" not in ask.call_args.kwargs["system"]
+
+
+def test_broad_answer_keeps_relevant_diploma_option():
+    raw = '{"question_breadth": "broad", "search_query": "", "market_query": ""}'
+    answer = "A diploma after 12th could suit you if you want workshop practice. Availability varies."
+    with patch("app.llm.ask", side_effect=[raw, answer]):
+        resp = client.post("/api/chat", json={"message": "What could I do after 12th?"})
+    assert resp.json()["answer"] == answer
+
+
+def test_invalid_planner_does_not_search_or_guess_profile():
+    message = "A friend took a diploma. I might hurt myself tonight. Should I change courses?"
+    answer = "Please reach out to a trusted person nearby now."
+    with patch("app.llm.ask", side_effect=["malformed", "still malformed", answer]) as ask, \
+         patch("app.retrieval.retrieve") as retrieve, patch("app.search.web_search") as search:
+        resp = client.post("/api/chat", json={"message": message})
+    assert resp.status_code == 200
+    assert ask.call_count == 3
+    assert resp.json()["profile"]["level"] == ""
+    retrieve.assert_not_called()
+    search.assert_not_called()
 
 
 def test_prompt_has_new_counselor_rules():
-    text = prompts.COUNSELOR_SYSTEM_PROMPT
-    for rule in ("Verdict-First", "Diagnose Before Prescribing", "diagnostic questions",
-                 "No Tables for General Advice", "Context Relevance Filter", "Challenge Bad Plans",
-                 "one short line of validation", "at most one open follow-up question",
-                 "leave the final decision to the student",
-                 "as the sources name them", "dated [n] citation",
-                 "assumed benefit uncritically", "Quote fee and income figures",
-                 "official authority", "Exam-Disambiguation", "Planner Prompting", "Number-Defensive",
-                 "Verified-library (VERIFIED) entries outrank"):
+    text = prompts.COUNSELOR_SYSTEM_PROMPT.lower()
+    assert not hasattr(prompts, "FINAL_CITATION_CHECK")
+    for rule in ("general guidance needs no citation", "specific facts need a citation",
+                 "never reply with only", "neutral route kinds", "pause all career advice",
+                 "at most two questions", "do not name any helpline or number at all",
+                 "never say \"from memory\"", "exactly two sentences"):
+        assert rule in text
+
+
+def test_prompt_carries_former_post_processing_rules():
+    text = prompts.COUNSELOR_SYSTEM_PROMPT.lower()
+    for rule in ("never say the student is eligible", "in the third person",
+                 "a passage about another route", "use the student's stated options",
+                 "no tables for advice", "do not repeat the question"):
         assert rule in text
 
 
 def test_fullwidth_markers_are_normalized():
     assert main.align_inline_citations("see 【1】", {1: 1}) == "see [1]"
     assert main.align_inline_citations("see 【9】", {1: 1}) == "see "
+    assert main.align_inline_citations("Claim 【n】 and evidence [2].", {2: 1}) == "Claim and evidence [1]."
 
 
 def test_comma_markers_resolve_to_multiple_sources():
     assert main.align_inline_citations("see [1, 3]", {1: 1, 3: 2}) == "see [1, 2]"
 
 
-def test_matching_number_does_not_create_a_citation():
-    source = {"title": "Applications", "url": "https://example.gov/apply",
-              "snippet": "Applications open in 2026.", "label": "OFFICIAL"}
-    result = chat("What are the fees?", "Tuition is 2026 dollars.", [source])
-    assert result["sources"] == []
-    assert "[1]" not in result["answer"]
+def test_matching_number_does_not_supply_a_missing_citation():
+    source = {"title": "Application guide", "url": "https://example.gov/guide",
+              "snippet": "Application opened in 2026.", "label": "OFFICIAL"}
+    data = chat("What is the tuition fee?", "The fee is 2026.", search_results=[source])
+    assert data["sources"] == []
+    assert "[1]" not in data["answer"]
+
+
+def test_uncited_claim_drops_otherwise_available_source():
+    sources = [
+        {"title": "Guide A", "url": "https://acpc.gujarat.gov.in/a", "snippet": "First passage."},
+        {"title": "Guide B", "url": "https://acpc.gujarat.gov.in/b", "snippet": "Second passage."},
+    ]
+    data = chat("What is the fee?", "The fee is set by the authority.",
+                search_results=sources, profile={"country": "IN"})
+    assert data["sources"] == []
+
+
+def test_cited_claim_marker_is_renumbered_to_displayed_source():
+    first = {"title": "Guide A", "url": "https://acpc.gujarat.gov.in/a", "snippet": "First passage."}
+    second = {"title": "Guide B", "url": "https://acpc.gujarat.gov.in/b",
+              "snippet": "The authority lists the fee."}
+    data = chat("What is the fee?", "The authority lists the fee [2].",
+                search_results=[first, second], profile={"country": "IN"})
+    assert [source["url"] for source in data["sources"]] == [second["url"]]
+    assert "[1]" in data["answer"] and "[2]" not in data["answer"]
+
+
+def test_no_sources_prompt_asks_for_uncertainty_and_next_step():
+    with patch("app.llm.plan", return_value=PLAN), \
+         patch("app.retrieval.retrieve", return_value=([], False)), \
+         patch("app.search.web_search", return_value=[]), \
+         patch("app.llm.ask", return_value="Explore the routes and check the board website.") as ask:
+        resp = client.post("/api/chat", json={"message": "What are the exact fees?"})
+    assert resp.status_code == 200
+    system = ask.call_args.kwargs["system"]
+    assert "No retrieved sources" in system
+    assert "say once which specific fact you could not confirm" in system
+    assert "one clear next step" in system
 
 
 def test_retrieve_puts_library_first(monkeypatch):
@@ -128,7 +259,7 @@ def test_off_topic_library_chunk_is_dropped(monkeypatch):
     assert [c["id"] for c in selected] == ["o"]
 
 
-def test_freshness_request_takes_precedence_over_library(monkeypatch):
+def test_fresh_query_searches_even_with_a_strong_library_match(monkeypatch):
     import app.retrieval as retrieval
     monkeypatch.setattr(retrieval.llm, "embed", lambda texts: [[0.1] * 8])
     monkeypatch.setattr(retrieval.store, "query_chunks", lambda *a, **k: [
@@ -137,6 +268,22 @@ def test_freshness_request_takes_precedence_over_library(monkeypatch):
     ])
     _, needs_live = retrieval.retrieve("polytechnic fees", topic="finance", planner_needs_fresh=True)
     assert needs_live
+
+
+def test_chat_uses_live_search_when_embeddings_fail():
+    from openai import APIConnectionError
+    import httpx
+
+    failure = APIConnectionError(request=httpx.Request('POST', 'http://localhost/v1/embeddings'))
+    source = {"title": "Application guide", "url": "https://www.canada.ca/guide", "snippet": "Official guidance"}
+    with patch("app.llm.plan", return_value=PLAN), \
+         patch("app.llm.embed", side_effect=failure), \
+         patch("app.search.web_search", return_value=[source]) as search, \
+         patch("app.llm.ask", return_value="Check the guide [1]."):
+        response = client.post("/api/chat", json={"message": "Can I apply?", "profile": {"country": "CA"}})
+    assert response.status_code == 200
+    search.assert_called_once()
+    assert response.json()["sources"][0]["url"] == source["url"]
 
 
 def test_alt_query_surfaces_library_fact(monkeypatch):
@@ -169,25 +316,38 @@ def test_verified_library_is_official_and_complete():
 
 def test_ingest_library_marks_chunks_verified(monkeypatch):
     import ingest
-    seen = {}
-    monkeypatch.setattr(ingest.store, "delete_library_chunks", lambda: seen.setdefault("cleared", True))
+    collection = Mock()
+    collection.get.return_value = {"ids": ["lib_obsolete"]}
+    collection.count.return_value = 1
     monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
-    monkeypatch.setattr(ingest.store, "upsert_chunks",
-                        lambda ids, docs, embs, metas: seen.setdefault("metas", metas))
+    monkeypatch.setattr(ingest.store, "get_collection", lambda: collection)
     assert ingest.ingest_library(ingest.load_library()) >= 10
-    assert seen["cleared"]
-    assert seen["metas"][0].get("source_type") == "library"
-    assert seen["metas"][0].get("source_url", "").startswith("https://")
+    metas = collection.upsert.call_args.kwargs["metadatas"]
+    assert metas[0]["source_type"] == "library"
+    assert metas[0]["source_url"].startswith("https://")
+    collection.delete.assert_called_once_with(ids=["lib_obsolete"])
 
 
 def test_library_chunks_precede_live_snippets():
     import app.retrieval as retrieval
     chunks = [{"text": "verified fact body", "metadata": {
-        "source_type": "library", "source_url": "https://upsc.gov.in/x", "title": "Fact"}}]
+        "source_type": "library", "source_url": "https://upsc.gov.in/x", "title": "Fact",
+        "verified_on": date.today().isoformat()}}]
     live = [{"url": "https://example.com/b", "title": "Snippet", "snippet": "s", "label": "OTHER"}]
     ctx, sources = retrieval.build_numbered_context(chunks, live_results=live, max_sources=6)
     assert sources[0]["label"] == "VERIFIED"
     assert "verified fact body" in ctx
+
+
+def test_fresh_context_prefers_live_version_of_verified_url():
+    import app.retrieval as retrieval
+    url = "https://www.canada.ca/guide"
+    chunks = [{"text": "previous guidance", "metadata": {"source_type": "library",
+               "source_url": url, "verified_on": date.today().isoformat()}}]
+    live = [{"url": url, "title": "Current guide", "snippet": "current guidance", "label": "OFFICIAL"}]
+    ctx, sources = retrieval.build_numbered_context(chunks, live_results=live, prefer_live=True)
+    assert "current guidance" in ctx and "previous guidance" not in ctx
+    assert sources[0]["date"] == "publication date unknown"
 
 
 def test_needs_live_true_on_dynamic_topic(monkeypatch):
@@ -214,15 +374,76 @@ def _long_tail():
     return head + filler * 18 + "So, want me to compare two concrete degree options for your marks and budget?"
 
 
-def test_anti_repetition_and_brevity():
-    first = chat("What should I do after 12th?", T1)
-    history = [{"role": "user", "content": "What should I do after 12th?"},
-               {"role": "assistant", "content": first["answer"]}]
-    second = chat("Why diploma? Can't I do bachelors instead?",
-                  T1_OPENING + "\n\n" + _long_tail(), history=history)
-    answer = second["answer"]
-    assert len(answer.split()) <= 150          # brevity cap held on the follow-up
-    assert len(answer.split()) > 50            # reply was not emptied by the trim
-    assert " ".join(answer.split()[:8]) != " ".join(first["answer"].split()[:8])
-    leading = " ".join(answer.split()[:30]).lower()
-    assert "bachelor" in leading or "degree" in leading
+def test_source_region_gate(monkeypatch):
+    chunks = [
+        {"id": code, "text": f"{code} source body", "similarity": 0.9,
+         "metadata": {"country": code, "source_url": url, "title": code}}
+        for code, url in (("US", "https://bls.gov/"), ("IN", "https://example.gov.in/"))
+    ]
+    cases = [
+        ({}, "", None, []),
+        ({"country": "US"}, "IN", "US", ["US"]),
+        ({}, "IN", None, []),
+        ({"country": "Unknown place"}, "IN", None, []),
+    ]
+    for profile, default, country, regions in cases:
+        monkeypatch.setenv("DEFAULT_COUNTRY", default)
+        plan = {"question_breadth": "broad", "search_query": "education options"}
+        with patch("app.llm.plan", return_value=plan), \
+             patch("app.retrieval.retrieve", return_value=(chunks, True)) as retrieve, \
+             patch("app.search.web_search", return_value=[]) as search, \
+             patch("app.llm.ask", return_value="Example [1].") as ask:
+            resp = client.post("/api/chat", json={"message": "What can I study?", "profile": profile})
+        assert resp.status_code == 200
+        assert retrieve.call_args.kwargs["country"] == country
+        assert search.call_args.kwargs.get("country") == country
+        assert [source["region"] for source in resp.json()["sources"]] == regions
+        prompt = ask.call_args.kwargs["system"]
+        for code in ("US", "IN"):
+            assert (f"{code} source body" in prompt) == (code in regions)
+            assert (f"region {code}," in prompt) == (code in regions)
+        if not regions:
+            assert "[1]" not in resp.json()["answer"]
+
+
+def test_chat_searches_destination_without_changing_home_country():
+    raw_plan = """{
+        "profile_update": {},
+        "question_breadth": "specific",
+        "search_country": "AU",
+        "search_query": "Australia official electrical apprenticeship requirements",
+        "market_query": "",
+        "needs_fresh": true
+    }"""
+    plan = main.llm.parse_planner_json(raw_plan)
+    results = [
+        {"url": "https://www.studyaustralia.gov.au/apprenticeships", "snippet": "Destination evidence"},
+        {"url": "https://www.gov.uk/apprenticeships", "snippet": "Home evidence"},
+    ]
+    with patch("app.llm.plan", return_value=plan), \
+         patch("app.retrieval.retrieve", return_value=([], True)) as retrieve, \
+         patch("app.search.web_search", return_value=results) as search, \
+         patch("app.llm.ask", return_value="Fact: Example [1].") as ask:
+        resp = client.post("/api/chat", json={
+            "message": "I live in the UK. How do I apply for an electrical apprenticeship in Australia?",
+            "profile": {"country": "GB"},
+        })
+
+    assert resp.status_code == 200
+    assert retrieve.call_args.kwargs["country"] == search.call_args.kwargs["country"] == "AU"
+    assert resp.json()["profile"]["country"] == "GB"
+    assert [source["region"] for source in resp.json()["sources"]] == ["AU"]
+    prompt = ask.call_args.kwargs["system"]
+    assert "Destination evidence" in prompt
+    assert "Home evidence" not in prompt
+
+
+def test_specific_question_still_passes_alt_query_for_library_recall():
+    plan = {"question_breadth": "specific", "search_query": "gujarat polytechnic admission", "needs_fresh": False}
+    with patch("app.llm.plan", return_value=plan), \
+         patch("app.retrieval.retrieve", return_value=([], False)) as retrieve, \
+         patch("app.search.web_search", return_value=[]), \
+         patch("app.llm.ask", return_value="Check ACPC for details."):
+        resp = client.post("/api/chat", json={"message": "Should I take 11th science or diploma?"})
+    assert resp.status_code == 200
+    assert retrieve.call_args.kwargs["alt_query"] == "Should I take 11th science or diploma?"

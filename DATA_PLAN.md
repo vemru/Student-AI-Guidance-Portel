@@ -77,7 +77,7 @@ Start with ~10 sources, grow to ~60 across at least 5 countries and several fiel
 4. **Metadata** per chunk (all scalar values — Chroma requires it):
    `source_id, source_url, title, source_type (official|api|library), country, topic, level, language, published_at (epoch, optional), fetched_at (epoch), content_hash, embed_model`
 5. **Embed** in batches with the single chosen model. If the model supports dimension reduction, use a smaller size (e.g. 768) to save space; use **cosine** distance in Chroma.
-6. **Upsert** into one Chroma collection. If a URL's `content_hash` is unchanged → skip. If changed → delete that URL's old chunks, then insert new ones.
+6. **Upsert** into one Chroma collection. An unchanged source keeps its embeddings and gets a new last-checked date. A changed source gets new chunks before obsolete chunks are removed.
 7. Print a summary: sources fetched, chunks added/skipped, failures. Failures never stop the run.
 
 **Check before you trust a source:** many portals render with JavaScript or block bots, so the extractor returns empty text. `python ingest.py --check` fetches every source in `sources.yaml` and prints how many characters were extracted; sources with almost no text are reported and skipped (no headless browser). Prefer pages with real HTML text, PDFs, or an API. Test your first 10 URLs this way **before** Phase 2 starts.
@@ -103,7 +103,7 @@ planner (see ARCHITECTURE §1) ──▶ {profile_update, topic, needs_fresh, qu
         · question is about a fact that changes (fees, deadline, cutoff, scholarship, job outlook)
         · best similarity is below threshold, or fewer than 2 good chunks
         · top chunks are past their TTL
-   5. Build context: index chunks + live results, each tagged [1], [2]… with label, date, URL
+   5. Build context from numbered live and indexed sources. One indexed citation can include up to two passages from the same version.
    6. LLM answers in plain text using ONLY that context for facts; cites [n] after each fact; unsupported facts are not allowed
    7. Backend reads the [n] markers → sources[]; uncited context is not shown as a source
 ```

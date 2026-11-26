@@ -3,6 +3,7 @@ from chromadb.config import Settings
 
 INDEX_DIR = "./index"
 COLLECTION_NAME = "guidance_chunks"
+MAX_CHUNKS = 5000
 _client = None
 _collection = None
 
@@ -15,22 +16,33 @@ def get_collection():
     return _collection
 
 
-def get_existing_hash(url: str) -> str | None:
-    res = get_collection().get(where={"source_url": url}, limit=1, include=["metadatas"])
-    return res["metadatas"][0].get("content_hash") if res and res["metadatas"] else None
-
-
-def refresh_source(url: str, content_hash: str, fetched_at: int, ttl_days: int) -> None:
+def refresh_unchanged_source(url, source_id, content_hash, embed_model, metadata):
     collection = get_collection()
-    where = {"$and": [{"source_url": url}, {"content_hash": content_hash}, {"source_type": "official"}]}
-    ids = collection.get(where=where, include=[])["ids"]
-    if ids:
-        metadata = {"fetched_at": fetched_at, "ttl_days": ttl_days}
-        collection.update(ids=ids, metadatas=[metadata] * len(ids))
+    current = collection.get(where=_page_filter(url), include=["metadatas"])
+    matches = all(row.get("source_id") == source_id and row.get("content_hash") == content_hash
+                  and row.get("embed_model") == embed_model for row in current["metadatas"])
+    if current["ids"] and matches:
+        collection.update(ids=current["ids"], metadatas=[metadata] * len(current["ids"]))
+        return True
+    return False
 
 
-def delete_by_url(url: str) -> None:
-    get_collection().delete(where={"source_url": url})
+def _page_filter(url):
+    return {"$and": [{"source_url": url}, {"source_type": "official"}]}
+
+
+def replace_chunks(ids, docs, embeddings, metadatas, *, url=None):
+    if not ids or len(set(ids)) != len(ids) or len(embeddings) != len(ids) or not all(embeddings):
+        raise ValueError("Index replacement requires one embedding per unique chunk")
+    where = _page_filter(url) if url is not None else {"source_type": "library"}
+    collection = get_collection()
+    current = collection.get(where=where, include=[])
+    if collection.count() - len(current["ids"]) + len(ids) > MAX_CHUNKS:
+        raise ValueError(f"Replacement would exceed the {MAX_CHUNKS}-chunk index limit")
+    upsert_chunks(ids, docs, embeddings, metadatas)
+    obsolete = sorted(set(current["ids"]) - set(ids))
+    if obsolete:
+        collection.delete(ids=obsolete)
 
 
 def upsert_chunks(ids, docs, embeddings, metadatas) -> None:
@@ -56,7 +68,3 @@ def query_chunks(query_embedding: list[float], n_results: int = 20, where: dict 
 
 def count_chunks() -> int:
     return get_collection().count()
-
-
-def delete_library_chunks() -> None:
-    get_collection().delete(where={"source_type": "library"})

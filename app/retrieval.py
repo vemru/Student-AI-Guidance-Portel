@@ -1,8 +1,15 @@
+from itertools import zip_longest
+import logging
 import re
+import sqlite3
 import time
+from datetime import date
 from typing import Any, Optional
+from chromadb.errors import ChromaError
+from openai import OpenAIError
 import app.llm as llm
 import app.store as store
+from app.sources import matches_region, source_region
 
 
 def build_contextual_query(query: str, profile: Any = None) -> str:
@@ -106,50 +113,61 @@ def rank_chunk(chunk: dict) -> float:
             + 0.15 * SOURCE_PRIORITIES.get(meta.get("source_type", "official"), 0.7))
 
 
-def _date(meta: dict) -> str | None:
-    fetched_at = meta.get("fetched_at")
-    return meta.get("checked_at") or (time.strftime("%Y-%m-%d", time.gmtime(fetched_at)) if fetched_at else None)
+def _date(meta: dict) -> str:
+    if meta.get("published_at"):
+        return "published " + time.strftime("%Y-%m-%d", time.gmtime(meta["published_at"]))
+    if meta.get("verified_on"):
+        return "last checked " + meta["verified_on"]
+    if meta.get("fetched_at") and meta.get("source_type") != "library":
+        return "last checked " + time.strftime("%Y-%m-%d", time.gmtime(meta["fetched_at"]))
+    return "publication date unknown"
+
+
+def _stale(meta: dict) -> bool:
+    ttl_days = meta.get("ttl_days", 30)
+    if meta.get("source_type") == "library":
+        try:
+            checked_on = date.fromisoformat(meta.get("verified_on", ""))
+        except ValueError:
+            return True
+        today = date.fromisoformat(time.strftime("%Y-%m-%d", time.gmtime()))
+        return (today - checked_on).days >= ttl_days
+    return time.time() - (meta.get("fetched_at") or 0) >= ttl_days * 86400
 
 
 def retrieve(query: str, country: str | None = None, topic: str | None = None,
              planner_needs_fresh: bool = False, top_k: int = 6, rerank: bool = True,
-             alt_query: str | None = None) -> tuple[list[dict], bool]:
+             alt_query: str | None = None, *, regional_only: bool = False) -> tuple[list[dict], bool]:
     if not query.strip():
         return [], True
-    vec = llm.embed([query])
-    if not vec:
-        return [], True
-    query_vec = vec[0]
-
     where_filter = None
     if country and country.lower() != "global":
-        where_filter = {"country": {"$in": [country.upper(), "global"]}}
-    raw_chunks = store.query_chunks(query_vec, n_results=20, where=where_filter)
-    if alt_query and alt_query.strip() and alt_query.strip() != query.strip():
-        try:
+        where_filter = {"country": {"$in": [country, country.upper(), "global"]}}
+    raw_chunks = []
+    retrieval_failed = False
+    try:
+        vec = llm.embed([query])
+        if not vec:
+            return [], True
+        raw_chunks = store.query_chunks(vec[0], n_results=20, where=where_filter)
+        if alt_query and alt_query.strip() and alt_query.strip() != query.strip():
             alt_vec = llm.embed([alt_query.strip()])
             if alt_vec:
-                raw_chunks = raw_chunks + store.query_chunks(alt_vec[0], n_results=20, where=where_filter)
-        except Exception:
-            planner_needs_fresh = True
-    matches = {}
-    for index, chunk in enumerate(raw_chunks):
-        key = chunk.get("id") or index
-        if key not in matches or chunk["similarity"] > matches[key]["similarity"]:
-            matches[key] = chunk
-    raw_chunks = list(matches.values())
-    if where_filter and len(raw_chunks) < 3:
-        try:
-            fallback = store.query_chunks(query_vec, n_results=20, where=None)
-        except Exception:
-            fallback = []
-            planner_needs_fresh = True
-        for chunk in fallback:
-            meta = chunk.get("metadata", {})
-            if meta.get("source_type") == "library" and str(meta.get("country", "")).upper() not in (country.upper(), "GLOBAL"):
-                continue
-            if chunk.get("id") not in matches:
-                raw_chunks.append(chunk)
+                raw_chunks += store.query_chunks(alt_vec[0], n_results=20, where=where_filter)
+        if where_filter and len({c.get("id") or i for i, c in enumerate(raw_chunks)}) < 3:
+            raw_chunks += store.query_chunks(vec[0], n_results=20, where=None)
+    except (OpenAIError, ChromaError, sqlite3.Error, AttributeError, OSError, RuntimeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Local retrieval unavailable (%s)", type(exc).__name__)
+        retrieval_failed = True
+    strongest = {}
+    for i, chunk in enumerate(raw_chunks):
+        key = chunk.get("id") or i
+        previous = strongest.get(key)
+        if previous is None or chunk.get("similarity", 0.0) > previous.get("similarity", 0.0):
+            strongest[key] = chunk
+    raw_chunks = list(strongest.values())
+    if regional_only:
+        raw_chunks = filter_regional_chunks(raw_chunks, country)
 
     scored = []
     for c in raw_chunks:
@@ -171,51 +189,92 @@ def retrieve(query: str, country: str | None = None, topic: str | None = None,
         if len(selected) >= top_k:
             break
 
-    now = time.time()
-    stale = any(now - c["metadata"].get("fetched_at", 0) >
-                c["metadata"].get("ttl_days", 30) * 86400 for c in selected)
-    query_words = set(re.findall(r"\b\w+\b", query.lower()))
-    needs_live = (planner_needs_fresh or (isinstance(topic, str) and topic in DYNAMIC_TOPICS)
-                  or any(kw in query_words for kw in DYNAMIC_KEYWORDS)
-                  or len(selected) < 2 or stale or selected[0].get("similarity", 0.0) < 0.40)
+    q_lower = query.lower()
+    needs_live = (
+        retrieval_failed or planner_needs_fresh or topic in DYNAMIC_TOPICS
+        or any(kw in q_lower for kw in DYNAMIC_KEYWORDS)
+        or any(_stale(c["metadata"]) for c in selected)
+        or len(url_counts) < 2
+        or selected[0].get("similarity", 0.0) < 0.40)
     return selected, needs_live
 
 
+def merge_query_chunks(batches):
+    """Keep each query represented and remove repeated chunks."""
+    merged = {}
+    for row in zip_longest(*batches):
+        for chunk in row:
+            if chunk:
+                key = (chunk["metadata"].get("source_url"), chunk["text"])
+                merged.setdefault(key, chunk)
+    return list(merged.values())
+
+
+def filter_regional_chunks(chunks, country):
+    return [c for c in chunks if matches_region(country,
+        c["metadata"].get("source_url", ""), c["metadata"].get("title", ""),
+        c["metadata"].get("country"))]
+
+
+def has_two_strong_sources(chunks):
+    return len({chunk["metadata"].get("source_url") for chunk in chunks
+                if chunk.get("similarity", 0) >= 0.40}) >= 2
+
+
 def build_numbered_context(chunks: list[dict], live_results: list[dict] | None = None,
-                           max_sources: int = 6) -> tuple[str, list[dict]]:
-    # Verified-library chunks first (highest trust), then live snippets, then official chunks.
-    lib = [c for c in chunks if c.get("metadata", {}).get("source_type") == "library"]
-    rest = [c for c in chunks if c.get("metadata", {}).get("source_type") != "library"]
+                           max_sources: int = 6, *, prefer_live: bool = False) -> tuple[str, list[dict]]:
+    lib, rest = [], []
+    for chunk in chunks:
+        meta = chunk["metadata"]
+        group = lib if not prefer_live and not _stale(meta) and (meta.get("source_type") == "library" or meta.get("publisher")) else rest
+        group.append(chunk)
     lines, sources, seen_urls = [], [], set()
 
-    def add(title: str, url: str, snippet: str, date_str: str | None, label: str, body: str, date_label: str) -> bool:
+    def add(title, url, snippet, date_str, label, body, country=None, *, published=False):
         key = url.rstrip("/")
         if not url or key in seen_urls:
             return False
         seen_urls.add(key)
         idx = len(sources) + 1
-        sources.append({"id": f"s{idx}", "title": title, "url": url,
-                        "snippet": snippet, "date": date_str, "label": label})
-        date_note = f"{date_label} {date_str}" if date_str else "date unknown"
-        lines.append(f"[{idx}] {title} ({label}, {date_note}, {url}):\n{body}\n")
+        region = source_region(url, title, country)
+        sources.append({"id": f"s{idx}", "title": title, "url": url, "snippet": snippet, "passage": body,
+                        "date": date_str or "publication date unknown", "label": label, "region": region})
+        date_label = f"published {date_str}" if published and date_str else date_str or "publication date unknown"
+        lines.append(f"[{idx}] {title} ({label}, region {region or 'unknown'}, {date_label}, {url}):\n{body}\n")
         return len(sources) >= max_sources
 
-    for c in lib:
-        meta = c.get("metadata", {})
-        if add(meta.get("title", "Verified Fact")[:200], meta.get("source_url", ""),
-               c.get("text", "")[:250], _date(meta), SOURCE_LABELS["library"], c.get("text", ""), "last checked"):
-            return "\n".join(lines), sources
+    def add_indexed(group):
+        grouped = {}
+        for chunk in group:
+            meta = chunk["metadata"]
+            url = meta.get("source_url", "")
+            label = SOURCE_LABELS.get(meta.get("source_type", "official"), "OTHER")
+            date_str = _date(meta) + (" · refresh overdue" if _stale(meta) else "")
+            version = meta.get("content_hash") if label != "VERIFIED" else None
+            key = (url.rstrip("/"), label, date_str, meta.get("country"), version)
+            grouped.setdefault(key, []).append(chunk)
+
+        for (_, label, date_str, country, _), matches in grouped.items():
+            meta = matches[0]["metadata"]
+            passages = dict.fromkeys(chunk.get("text", "") for chunk in matches)
+            body = "\n\n".join(list(passages)[:2])
+            title = meta.get("title", "Verified Fact" if label == "VERIFIED" else "Official Source")
+            if meta.get("current_url"):
+                body += f"\nOfficial page for current information: {meta['current_url']}"
+            if add(title[:200], meta.get("source_url", ""), body[:250], date_str, label, body, country):
+                return True
+        return False
+
+    if add_indexed(lib):
+        return "\n".join(lines), sources
 
     for item in (live_results or []):
+        if not (item.get("snippet") or "").strip():
+            continue
         if add(item.get("title", "Web Source")[:200], item.get("url", ""), item.get("snippet", "")[:400],
-               item.get("date"), item.get("label", "OTHER"), item.get("snippet", "")[:400], "published"):
+               item.get("date"), item.get("label", "OTHER"), item.get("snippet", "")[:400],
+               item.get("region"), published=True):
             return "\n".join(lines), sources
 
-    for c in rest:
-        meta = c.get("metadata", {})
-        if add(meta.get("title", "Official Source")[:200], meta.get("source_url", ""),
-               c.get("text", "")[:250], _date(meta),
-               SOURCE_LABELS.get(meta.get("source_type", "official"), "OTHER"), c.get("text", ""), "last checked"):
-            break
-
+    add_indexed(rest)
     return "\n".join(lines), sources

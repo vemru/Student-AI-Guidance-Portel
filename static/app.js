@@ -11,7 +11,8 @@ const sendBtn = document.getElementById("send-btn");
 const pLevel = document.getElementById("p-level");
 const pStream = document.getElementById("p-stream") || document.getElementById("p-field");
 const pSemesterOrYear = document.getElementById("p-semester-or-year") || document.getElementById("p-semester_or_year");
-const pState = document.getElementById("p-state") || document.getElementById("p-country");
+const pState = document.getElementById("p-state");
+const pCountry = document.getElementById("p-country");
 const pCategory = document.getElementById("p-category");
 const pGoal = document.getElementById("p-goal");
 const pLanguage = document.getElementById("p-language");
@@ -19,7 +20,6 @@ const saveProfileBtn = document.getElementById("save-profile-btn");
 const clearProfileBtn = document.getElementById("clear-profile-btn");
 
 // Compatibility handles
-const pCountry = pState;
 const pField = pStream;
 const pMarks = document.getElementById("p-marks");
 const pBudget = document.getElementById("p-budget");
@@ -44,12 +44,10 @@ const DEFAULT_PROFILE = {
   stream: "",
   semester_or_year: "",
   state: "",
+  country: "",
   category: "",
   goal: "",
-  language: "",
-  country: "",
-  marks: "",
-  budget: ""
+  language: ""
 };
 
 let conversationHistory = [];
@@ -109,7 +107,7 @@ if (messagesEl) {
 }
 
 // Bot avatar (decorative circle crop)
-const BOT_AVATAR = '<img class="bot-avatar-img" src="/static/img/avatar-2.webp" alt="" width="32" height="32">';
+const BOT_AVATAR = '<img class="bot-avatar-img" src="/static/img/guidance-book.svg" alt="" width="32" height="32">';
 
 // ---- Profile Management ----
 
@@ -117,21 +115,20 @@ function syncInputsWithProfile() {
   if (pLevel) pLevel.value = currentProfile.level || "";
   if (pStream) pStream.value = currentProfile.stream || "";
   if (pSemesterOrYear) pSemesterOrYear.value = currentProfile.semester_or_year || "";
-  if (pState) pState.value = currentProfile.state || currentProfile.country || "";
+  if (pState) pState.value = currentProfile.state || "";
+  if (pCountry) pCountry.value = currentProfile.country || "";
   if (pCategory) pCategory.value = currentProfile.category || "";
   if (pGoal) pGoal.value = currentProfile.goal || "";
   if (pLanguage) pLanguage.value = currentProfile.language || "";
 }
 
 function getProfileFromInputs() {
-  const location = (pState && pState.value.trim()) || "";
   return {
-    ...currentProfile,
     level: (pLevel && pLevel.value.trim()) || "",
     stream: (pStream && pStream.value.trim()) || "",
     semester_or_year: (pSemesterOrYear && pSemesterOrYear.value.trim()) || "",
-    state: location,
-    country: location === (currentProfile.state || currentProfile.country) ? currentProfile.country : "",
+    state: (pState && pState.value.trim()) || "",
+    country: (pCountry && pCountry.value.trim()) || "",
     category: (pCategory && pCategory.value.trim()) || "",
     goal: (pGoal && pGoal.value.trim()) || "",
     language: (pLanguage && pLanguage.value.trim()) || ""
@@ -157,7 +154,6 @@ function renderProfilePills(autoUpdatedFields = []) {
     .map((f) => {
       const s = String(f).toLowerCase();
       if (s === "field") return "stream";
-      if (s === "country") return "state";
       return s;
     });
 
@@ -166,14 +162,14 @@ function renderProfilePills(autoUpdatedFields = []) {
     "stream",
     "semester_or_year",
     "state",
+    "country",
     "category",
     "goal",
     "language"
   ];
 
-  const displayedProfile = { ...currentProfile, state: currentProfile.state || currentProfile.country };
   const activeFields = fieldKeys.filter((key) => {
-    const val = displayedProfile[key];
+    const val = currentProfile[key];
     return typeof val === "string" && val.trim().length > 0;
   });
 
@@ -186,7 +182,7 @@ function renderProfilePills(autoUpdatedFields = []) {
   }
 
   activeFields.forEach((key) => {
-    const val = displayedProfile[key].trim();
+    const val = currentProfile[key].trim();
     const pill = document.createElement("span");
     pill.className = "profile-pill";
     pill.setAttribute("data-field", key);
@@ -226,7 +222,6 @@ function clearProfileField(key) {
     currentProfile[key] = "";
   }
   if (key === "stream") currentProfile.field = "";
-  if (key === "state") currentProfile.country = "";
   saveStoredProfile(currentProfile);
   syncInputsWithProfile();
   renderProfilePills();
@@ -237,7 +232,6 @@ function clearAllProfile() {
     currentProfile[k] = "";
   }
   currentProfile.field = "";
-  currentProfile.country = "";
   saveStoredProfile(currentProfile);
   syncInputsWithProfile();
   renderProfilePills();
@@ -252,7 +246,8 @@ function updateProfileUI(update, triggerPulse = true) {
   for (const [rawKey, rawVal] of Object.entries(update)) {
     if (typeof rawVal === "string") {
       const val = rawVal.trim();
-      const key = rawKey === "field" ? "stream" : rawKey;
+      let key = rawKey;
+      if (key === "field") key = "stream";
 
       if (val && currentProfile[key] !== val) {
         currentProfile[key] = val;
@@ -281,11 +276,15 @@ function openProfile() {
   if (profilePanel && profileBackdrop) {
     profilePanel.classList.add("panel-open");
     profileBackdrop.classList.add("backdrop-open");
+    profileToggleBtn?.setAttribute("aria-expanded", "true");
+    closeProfileBtn?.focus();
   }
 }
 
 function closeProfile() {
   if (profilePanel && profileBackdrop) {
+    if (profilePanel.contains(document.activeElement)) profileToggleBtn?.focus();
+    profileToggleBtn?.setAttribute("aria-expanded", "false");
     profilePanel.classList.remove("panel-open");
     profileBackdrop.classList.remove("backdrop-open");
   }
@@ -300,17 +299,26 @@ function openSidebar() {
   if (sidebar && sidebarBackdrop) {
     sidebar.classList.add("sidebar-open");
     sidebarBackdrop.classList.add("backdrop-open");
+    sidebarToggleBtn?.setAttribute("aria-expanded", "true");
+    newChatBtn?.focus();
   }
 }
 
 function closeSidebar() {
   if (sidebar && sidebarBackdrop) {
+    if (sidebar.classList.contains("sidebar-open") && sidebar.contains(document.activeElement)) {
+      sidebarToggleBtn?.focus();
+    }
+    sidebarToggleBtn?.setAttribute("aria-expanded", "false");
     sidebar.classList.remove("sidebar-open");
     sidebarBackdrop.classList.remove("backdrop-open");
   }
 }
 
-if (sidebarToggleBtn) sidebarToggleBtn.addEventListener("click", openSidebar);
+if (sidebarToggleBtn) sidebarToggleBtn.addEventListener("click", () => {
+  if (sidebar?.classList.contains("sidebar-open")) closeSidebar();
+  else openSidebar();
+});
 if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeSidebar);
 
 // Close modals on Esc key
@@ -608,12 +616,12 @@ function appendMessage(role, text, sources, animate = true) {
 
     let sourcesDiv = null;
     if (sources && sources.length > 0) {
-      sourcesDiv = document.createElement("div");
+      sourcesDiv = document.createElement("details");
       sourcesDiv.className = "sources-container";
 
-      const titleEl = document.createElement("div");
+      const titleEl = document.createElement("summary");
       titleEl.className = "sources-title";
-      titleEl.textContent = "Sources";
+      titleEl.textContent = "Sources (" + sources.length + ")";
       sourcesDiv.appendChild(titleEl);
 
       sources.forEach((s, idx) => {
@@ -655,17 +663,50 @@ function appendMessage(role, text, sources, animate = true) {
         sourcesDiv.appendChild(itemEl);
       });
 
-      railCol.appendChild(sourcesDiv);
+      bubbleDiv.appendChild(sourcesDiv);
+      sourcesDiv.addEventListener("mouseenter", () => {
+        if (window.matchMedia("(hover: hover)").matches) sourcesDiv.open = true;
+      });
+      sourcesDiv.addEventListener("mouseleave", () => {
+        if (window.matchMedia("(hover: hover)").matches &&
+            !sourcesDiv.contains(document.activeElement)) sourcesDiv.open = false;
+      });
+      sourcesDiv.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          sourcesDiv.open = false;
+          titleEl.focus();
+        }
+      });
 
       // Connect hover highlight from citation pills in answer card to matching source row
       body.querySelectorAll(".citation-pill").forEach((pill) => {
         const num = pill.getAttribute("data-cite");
+        pill.tabIndex = 0;
+        pill.setAttribute("role", "button");
+        pill.setAttribute("aria-label", "Show source " + num);
+        const showSource = () => {
+          sourcesDiv.open = true;
+          sourcesDiv.querySelectorAll(".source-item-active").forEach(item => item.classList.remove("source-item-active"));
+          const item = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
+          if (item) item.classList.add("source-item-active");
+        };
+        pill.addEventListener("click", showSource);
         pill.addEventListener("mouseenter", () => {
-          const match = railCol.querySelector(`.source-item[data-source-id="${num}"]`);
+          if (window.matchMedia("(hover: hover)").matches) showSource();
+        });
+        pill.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            showSource();
+            titleEl.focus();
+          }
+        });
+        pill.addEventListener("mouseenter", () => {
+          const match = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
           if (match) match.classList.add("source-item-active");
         });
         pill.addEventListener("mouseleave", () => {
-          const match = railCol.querySelector(`.source-item[data-source-id="${num}"]`);
+          const match = sourcesDiv.querySelector(`.source-item[data-source-id="${num}"]`);
           if (match) match.classList.remove("source-item-active");
         });
       });
@@ -781,8 +822,10 @@ function renderHistory() {
       item.classList.add("active");
     }
 
-    const textWrap = document.createElement("div");
+    const textWrap = document.createElement("button");
+    textWrap.type = "button";
     textWrap.className = "recent-chat-text";
+    if (chat.id === currentChatId) textWrap.setAttribute("aria-current", "true");
 
     const titleSpan = document.createElement("span");
     titleSpan.className = "recent-chat-title";
@@ -808,7 +851,7 @@ function renderHistory() {
     });
     item.appendChild(delBtn);
 
-    item.addEventListener("click", () => {
+    textWrap.addEventListener("click", () => {
       openChat(chat.id);
       closeSidebar();
     });
@@ -818,6 +861,7 @@ function renderHistory() {
 }
 
 function openChat(id) {
+  if (id === currentChatId) return;
   const chats = loadChats();
   const chat = chats.find((c) => c.id === id);
   if (!chat) return;
@@ -828,8 +872,11 @@ function openChat(id) {
   const inner = getChatInner();
   inner.innerHTML = "";
   activateChat();
+  setStatus("");
 
   if (chat.profile) {
+    currentProfile.state = "";
+    currentProfile.country = "";
     updateProfileUI(chat.profile, false);
   }
 
@@ -842,15 +889,16 @@ function openChat(id) {
     });
   }
 
+  if (pendingChatId === id) showThinkingIndicator();
   renderHistory();
 }
 
 function deleteChat(id) {
-  if (pendingChatId === id) pendingChatId = null;
   try {
     let chats = loadChats();
     chats = chats.filter((c) => c.id !== id);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+    if (pendingChatId === id) pendingChatId = null;
 
     if (currentChatId === id) {
       startNewChat();
@@ -883,80 +931,128 @@ if (newChatBtn) {
 
 // ---- Send Message & Backend Communication ----
 
+function saveConversation(id, messages, profile) {
+  const existing = loadChats().find((chat) => chat.id === id);
+  const firstUser = messages.find((message) => message.role === "user");
+  saveChat({
+    id,
+    title: existing?.title || firstUser?.content || "Guidance Chat",
+    updatedAt: Date.now(),
+    messages: messages.map(({ role, content, sources }) => ({
+      role: role === "user" ? "user" : "bot",
+      text: content,
+      sources,
+    })),
+    profile,
+  });
+}
+
 async function sendMessage(e) {
   if (e) e.preventDefault();
+  if (sendBtn.disabled) return;
   const text = chatInput.value.trim();
-  if (!text || sendBtn.disabled || !currentChatId) return;
+  if (!text) return;
 
   activateChat();
-  const chatId = currentChatId;
-  pendingChatId = chatId;
-  const userMessage = { role: "user", content: text };
+
+  if (!currentChatId) {
+    currentChatId = "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+  }
+
   chatInput.value = "";
   appendMessage("user", text);
-  conversationHistory = [...conversationHistory, userMessage].slice(-20);
-  const history = conversationHistory;
-  const profile = getProfile();
-  showThinkingIndicator();
+  conversationHistory.push({ role: "user", content: text });
+
+  const requestChatId = currentChatId;
+  const requestHistory = [...conversationHistory];
+  const currentProfileSnapshot = getProfile();
+  pendingChatId = requestChatId;
   sendBtn.disabled = true;
+  setStatus("");
+  showThinkingIndicator();
+  saveConversation(requestChatId, requestHistory, currentProfileSnapshot);
 
   try {
-    const res = await fetch("/api/chat", {
+    const profilePayload = {
+      ...currentProfileSnapshot,
+      country: currentProfileSnapshot.country || null,
+      field: currentProfileSnapshot.stream || currentProfileSnapshot.field || null,
+    };
+
+    const payload = {
+      messages: requestHistory.slice(-20).map(({ role, content }) => ({
+        role,
+        content: content.length > 2000 ? Array.from(content).slice(0, 2000).join("") : content,
+      })),
+      profile: profilePayload,
+    };
+
+    let res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        messages: history.map(({ role, content }) => ({ role, content })),
-        profile: { ...profile, country: profile.country || profile.state || null, field: profile.stream || null },
-      }),
+      body: JSON.stringify(payload),
     });
+
+    if (res.status === 404) {
+      res = await fetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(typeof err.detail === "string" ? err.detail : "Server communication error");
+      const msg = typeof err.detail === "string" ? err.detail : (err.detail ? JSON.stringify(err.detail) : "Server communication error");
+      throw new Error(msg);
     }
 
     const data = await res.json();
-    if (pendingChatId !== chatId) return;
-    history.push({ role: "assistant", content: data.answer, sources: data.sources });
+    if (pendingChatId !== requestChatId) return;
+    requestHistory.push({ role: "assistant", content: data.answer, sources: data.sources });
+    if (currentChatId !== requestChatId) {
+      saveConversation(requestChatId, requestHistory, currentProfileSnapshot);
+      return;
+    }
+    conversationHistory = requestHistory;
+    removeThinkingIndicator();
+    setStatus("");
 
-    const active = currentChatId === chatId;
-    const patch = Object.fromEntries(Object.entries(data.profile_update || {}).filter(([key]) =>
-      currentProfile[key === "field" ? "stream" : key] === profile[key === "field" ? "stream" : key]));
-    for (const key of data.auto_updated_fields || []) {
-      if (currentProfile[key] === profile[key] && !(key in patch)) {
-        patch[key] = data.profile?.[key];
+    appendMessage("bot", data.answer, data.sources, true);
+
+    const returnedProfile = data.profile || data.profile_update;
+    const autoUpdatedFields = Array.isArray(data.auto_updated_fields)
+      ? data.auto_updated_fields
+      : (data.profile_update ? Object.keys(data.profile_update) : []);
+
+    if (returnedProfile && typeof returnedProfile === "object" && Object.keys(returnedProfile).length > 0) {
+      for (const [rawKey, rawVal] of Object.entries(returnedProfile)) {
+        if (rawVal !== undefined && rawVal !== null) {
+          const val = String(rawVal).trim();
+          let key = rawKey;
+          if (key === "field") key = "stream";
+          if (val) {
+            currentProfile[key] = val;
+          }
+        }
       }
-    }
-    if (active) {
-      removeThinkingIndicator();
-      setStatus("");
-      if (conversationHistory !== history) appendMessage("user", text);
-      conversationHistory = history;
-      appendMessage("bot", data.answer, data.sources, true);
-      updateProfileUI(patch);
+      saveStoredProfile(currentProfile);
+      syncInputsWithProfile();
+      renderProfilePills(autoUpdatedFields);
     }
 
-    const existing = loadChats().find((chat) => chat.id === chatId);
-    const firstUserMsg = history.find((message) => message.role === "user");
-    saveChat({
-      id: chatId,
-      title: existing?.title || firstUserMsg.content.trim(),
-      updatedAt: Date.now(),
-      messages: history.map(({ role, content, sources }) => ({
-        role: role === "user" ? "user" : "bot",
-        text: content,
-        sources,
-      })),
-      profile: active ? getProfile() : { ...profile, ...data.profile },
-    });
+    saveConversation(requestChatId, requestHistory, getProfile());
   } catch (err) {
-    if (currentChatId === chatId) {
+    if (currentChatId === requestChatId) {
       removeThinkingIndicator();
-      setStatus(`Error: ${err.message}. Please try again.`, true);
+      setStatus(err.message || "Could not send the message. Please try again.", true);
     }
   } finally {
     pendingChatId = null;
     sendBtn.disabled = false;
-    if (currentChatId === chatId) chatInput.focus();
+    if (currentChatId === requestChatId && document.activeElement === document.body) {
+      chatInput.focus();
+    }
   }
 }
 
@@ -964,7 +1060,7 @@ if (chatForm) chatForm.addEventListener("submit", sendMessage);
 
 if (chatInput) {
   chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       sendMessage();
     }
@@ -995,10 +1091,118 @@ if (profileForm) {
   });
 }
 
+// Global helper to verify geometry in browser according to Section 6
+window.checkLayoutGeometry = function() {
+  const main = document.querySelector(".main-wrapper") || document.querySelector(".main") || document.body;
+  const scroller = document.getElementById("chat-messages");
+  const card = document.querySelector(".bot-message .msg-bubble");
+  const rail = document.querySelector(".sources-container");
+  const input = document.querySelector(".input-box");
+  const profilePanel = document.getElementById("profile-panel");
+  const inputs = Array.from(document.querySelectorAll("#profile-panel input"));
+
+  const mRect = main ? main.getBoundingClientRect() : null;
+  const sRect = scroller ? scroller.getBoundingClientRect() : null;
+  const cRect = card ? card.getBoundingClientRect() : null;
+  const rRect = rail ? rail.getBoundingClientRect() : null;
+  const iRect = input ? input.getBoundingClientRect() : null;
+  const pRect = profilePanel ? profilePanel.getBoundingClientRect() : null;
+
+  const isHome = !document.body.classList.contains("chat-active");
+  const isProfileOpen = profilePanel && profilePanel.classList.contains("panel-open");
+
+  // Gap centering: gapLeft = card.left - main.left, gapRight = main.right - (rail ? rail.right : card.right)
+  let gapLeft = null;
+  let gapRight = null;
+  let gapDiff = null;
+  if (cRect && mRect) {
+    gapLeft = cRect.left - mRect.left;
+    const rightRef = (rRect && window.innerWidth >= 1480) ? rRect.right : cRect.right;
+    gapRight = mRect.right - rightRef;
+    gapDiff = Math.abs(gapLeft - gapRight);
+  }
+
+  // Composer input vs card:
+  let inputCardDiffLeft = null;
+  let inputCardDiffRight = null;
+  if (cRect && iRect) {
+    inputCardDiffLeft = Math.abs(cRect.left - iRect.left);
+    inputCardDiffRight = Math.abs(cRect.right - iRect.right);
+  }
+
+  // Scroller right vs window:
+  const scrollerRightDiff = sRect ? Math.abs(sRect.right - window.innerWidth) : null;
+  const scrollWidthDiff = Math.abs(document.documentElement.scrollWidth - window.innerWidth);
+
+  // Home scroller:
+  const homeScrollOk = isHome && sRect ? (scroller.scrollHeight <= scroller.clientHeight) : null;
+
+  // Profile checks:
+  let profileRightDiff = null;
+  let profileHeightDiff = null;
+  let profileInputsOverflow = false;
+  let minInputInset = 999;
+  if (isProfileOpen && pRect) {
+    profileRightDiff = Math.abs(pRect.right - window.innerWidth);
+    profileHeightDiff = Math.abs(pRect.height - window.innerHeight);
+    inputs.forEach(inp => {
+      const inRect = inp.getBoundingClientRect();
+      const inset = pRect.right - inRect.right;
+      if (inset < minInputInset) minInputInset = inset;
+      if (inRect.right > pRect.right) {
+        profileInputsOverflow = true;
+      }
+    });
+  }
+
+  const result = {
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+    isHome,
+    isProfileOpen,
+    gapLeft: gapLeft !== null ? Math.round(gapLeft) : null,
+    gapRight: gapRight !== null ? Math.round(gapRight) : null,
+    gapDiff: gapDiff !== null ? Math.round(gapDiff * 100) / 100 : null,
+    cardLeft: cRect ? Math.round(cRect.left) : null,
+    cardRight: cRect ? Math.round(cRect.right) : null,
+    inputLeft: iRect ? Math.round(iRect.left) : null,
+    inputRight: iRect ? Math.round(iRect.right) : null,
+    inputCardDiffLeft: inputCardDiffLeft !== null ? Math.round(inputCardDiffLeft * 100) / 100 : null,
+    inputCardDiffRight: inputCardDiffRight !== null ? Math.round(inputCardDiffRight * 100) / 100 : null,
+    scrollerRightDiff,
+    scrollWidthDiff,
+    homeScrollOk,
+    scrollerScrollHeight: scroller ? scroller.scrollHeight : null,
+    scrollerClientHeight: scroller ? scroller.clientHeight : null,
+    profileRightDiff,
+    profileHeightDiff,
+    profileInputsOverflow,
+    minInputInset: minInputInset !== 999 ? Math.round(minInputInset) : null
+  };
+
+  console.log("LAYOUT_VERIFY:", JSON.stringify(result));
+  return result;
+};
+
+// Initialize on load
 document.addEventListener("DOMContentLoaded", () => {
   currentChatId = "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
   currentProfile = loadStoredProfile();
   syncInputsWithProfile();
   renderProfilePills();
   renderHistory();
+
+  // Trigger geometry log for headless testing after the initial render
+  setTimeout(() => {
+    window.checkLayoutGeometry();
+  }, 350);
+});
+
+
+const themeToggle = document.getElementById("theme-toggle");
+themeToggle.setAttribute("aria-pressed", String(document.documentElement.dataset.theme === "dark"));
+themeToggle.addEventListener("click", () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
+  try { localStorage.setItem("portal-theme", theme); } catch {}
 });
