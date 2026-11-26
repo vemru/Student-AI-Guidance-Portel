@@ -741,3 +741,14 @@
   topic: open_school
   level: any
   ttl_days: 90
+
+- id: in-mohfw-tele-manas
+  kind: page
+  url: https://dghs.mohfw.gov.in/national-mental-health-programme.php
+  country: IN
+  region: IN
+  publisher: Directorate General of Health Services, Ministry of Health and Family Welfare
+  title: Tele MANAS — National Mental Health Programme (Dte.GHS, MoHFW)
+  topic: mental_health
+  level: any
+  ttl_days: 30
