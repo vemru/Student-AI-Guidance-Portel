@@ -569,3 +569,175 @@
   level: any
   ttl_days: 90
   notes: QQI - Quality and Qualifications Ireland statutory authority (NFQ); thin static homepage (372 chars) accepted as entry-point; fetch-checked 2026-11-03
+
+- id: in-icai-ca-scheme-faq
+  kind: pdf
+  url: https://icai-call-sahayata.icai.org/wp-content/uploads/2025/03/About-CA-Course-Oro-FAQ.pdf
+  country: IN
+  region: IN
+  publisher: Institute of Chartered Accountants of India
+  title: ICAI CA New Scheme of Education and Training FAQ
+  topic: professional_qualification
+  level: any
+  ttl_days: 90
+  pages_indexed: "1-3,11-13"
+  notes: ICAI administers the CA scheme and published this FAQ on entry, exams and practical training.
+
+- id: in-ugc-bcom-locf
+  kind: pdf
+  url: https://www.ugc.gov.in/pdfnews/3250800_LOCF-document-on-Commerce-1.pdf
+  country: IN
+  region: IN
+  publisher: University Grants Commission
+  title: UGC Learning Outcomes-based Curriculum Framework for B.Com (2021 draft)
+  topic: college
+  level: any
+  ttl_days: 90
+  pages_indexed: "3-8"
+  notes: UGC's national subject framework describes B.Com curriculum outcomes. The draft does not set a university's current duration or entry rules.
+
+- id: in-gj-spu-ug-prospectus
+  kind: pdf
+  url: https://www.spuvvn.edu/orbit-cdn/uploads/circulars/admission-26/UGProspectus-2026_27.pdf
+  country: IN
+  region: IN-GJ
+  publisher: Sardar Patel University
+  title: Sardar Patel University B.Com — Undergraduate Prospectus 2026–27
+  topic: college
+  level: any
+  ttl_days: 90
+  pages_indexed: "7,24"
+  notes: The degree-awarding university publishes the programme table and duration applying to its own B.Com.
+
+- id: in-icmai-cma-eligibility
+  kind: page
+  url: https://www.icmai.in/ClntStudents/CourseEligibility
+  country: IN
+  region: IN
+  publisher: Institute of Cost Accountants of India
+  title: ICMAI CMA Course Eligibility
+  topic: professional_qualification
+  level: any
+  ttl_days: 60
+
+- id: in-ncvet-qualifications-register
+  kind: page
+  url: https://www.nqr.gov.in/
+  country: IN
+  region: IN
+  publisher: National Council for Vocational Education and Training
+  title: National Qualifications Register
+  topic: skills
+  level: any
+  ttl_days: 30
+
+- id: in-ssc-exam-calendar
+  kind: pdf
+  url: https://ssc.gov.in/api/attachment/uploads/masterData/ExamCalendar/Tentative_Calendar2026_27_08012026.pdf
+  current_url: https://ssc.gov.in/for-candidates/examination-calendar
+  country: IN
+  region: IN
+  publisher: Staff Selection Commission
+  title: SSC Tentative Examination Calendar 2026–27
+  topic: government_exam
+  level: any
+  ttl_days: 7
+  retrieved_on: "2026-11-26"
+  notes: Tentative snapshot. Check official examination calendar and exam notices for current dates.
+
+- id: in-ugc-fake-universities
+  kind: page
+  url: https://www.ugc.gov.in/universitydetails/HEIs_Violating_Regulations?tab=fakeuni
+  current_url: https://www.ugc.gov.in/universitydetails/HEIs_Violating_Regulations?tab=fakeuni
+  country: IN
+  region: IN
+  publisher: University Grants Commission
+  title: UGC List of Fake Universities
+  topic: scam
+  level: any
+  ttl_days: 7
+  retrieved_on: "2026-11-26"
+  notes: The regulator updates the list. Use the official page to verify current recognition status.
+
+- id: in-i4c-cybercrime-reporting
+  kind: page
+  url: https://i4c.mha.gov.in/ncrp.aspx
+  country: IN
+  region: IN
+  publisher: Indian Cyber Crime Coordination Centre, Ministry of Home Affairs
+  title: I4C National Cybercrime Reporting Portal
+  topic: scam
+  level: any
+  ttl_days: 30
+
+- id: in-pib-financial-fraud-helpline
+  kind: page
+  url: https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1814120
+  country: IN
+  region: IN
+  publisher: Press Information Bureau, Ministry of Home Affairs
+  title: PIB Cyber Frauds Helpline
+  notes: Short excerpt verified against release 1814120, published 6 April 2022.
+  topic: scam
+  level: any
+  ttl_days: 30
+
+- id: in-nic-report-financial-fraud
+  kind: page
+  url: https://www.india.gov.in/services/details/report-financial-fraud-through-the-national-cyber-crime-reporting-portal
+  country: IN
+  region: IN
+  publisher: National Portal of India, National Informatics Centre
+  title: Report Financial Fraud through the National Cyber Crime Reporting Portal
+  notes: Official service directory title only. The service body could not be extracted.
+  topic: scam
+  level: any
+  ttl_days: 30
+
+- id: in-dgt-craftsmen-training
+  kind: page
+  url: https://dgt.gov.in/en/CTS
+  country: IN
+  region: IN
+  publisher: Directorate General of Training
+  title: DGT Craftsmen Training Scheme — ITI trades and training
+  topic: vocational
+  level: any
+  ttl_days: 90
+
+- id: in-gj-acpdc-diploma-admissions
+  kind: page
+  url: https://gujdiploma.admissions.nic.in/
+  current_url: https://gujdiploma.admissions.nic.in/
+  country: IN
+  region: IN-GJ
+  publisher: Admission Committee for Professional Diploma Courses, Gujarat
+  title: Gujarat ACPDC First-Year Diploma Admission and eCounselling
+  topic: admission
+  level: any
+  ttl_days: 14
+
+- id: in-upsc-exam-calendar
+  kind: pdf
+  url: https://upsc.gov.in/uploads/2026/06/Calendar-Year-2027-Engl-200526.pdf
+  current_url: https://www.upsc.gov.in/examination-calendar/
+  country: IN
+  region: IN
+  publisher: Union Public Service Commission
+  title: UPSC Annual Examination Calendar 2027
+  topic: government_exam
+  level: any
+  ttl_days: 7
+  retrieved_on: "2026-11-26"
+
+- id: in-nios-open-school-prospectus
+  kind: pdf
+  url: https://cdn.nios.ac.in/cms/documents/2026/Oct/18/1792322980_Academic_Prospectus_2026-27.pdf
+  country: IN
+  region: IN
+  publisher: National Institute of Open Schooling
+  title: NIOS 2026–27 Academic Prospectus — Secondary and Senior Secondary
+  pages_indexed: "32,37–39,48–49,51–54"
+  topic: open_school
+  level: any
+  ttl_days: 90

@@ -1,8 +1,12 @@
 import argparse
 import hashlib
+import os
 import re
 import sys
 import time
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 import httpx
@@ -70,31 +74,32 @@ def index_source(s: dict, text: str, title: str, chash: str) -> int:
     if not chunks:
         return 0
 
-    now = int(time.time())
-    ids, metas = [], []
-    for idx, _ in enumerate(chunks):
-        ids.append(f"{sid}_{idx}")
-        metas.append({
+    ids = [f"{sid}_{idx}" for idx in range(len(chunks))]
+    metadata = {
             "source_id": sid,
             "source_url": url,
             "title": title[:200],
             "source_type": "official",
             "country": str(s.get("country", "global")),
+            "region": str(s.get("region", s.get("country", "global"))),
+            "publisher": str(s.get("publisher", "")),
+            "current_url": str(s.get("current_url", "")),
             "topic": str(s.get("topic", "general")),
             "level": str(s.get("level", "any")),
             "language": "en",
             "published_at": 0,
-            "fetched_at": now,
+            "fetched_at": int(time.time()),
+            "retrieved_on": date.today().isoformat(),
+            "ttl_days": int(s.get("ttl_days", 30)),
             "content_hash": chash,
             "embed_model": llm.EMBED_MODEL,
-        })
+    }
 
     embeddings = []
     for b in range(0, len(chunks), 16):
         embeddings.extend(llm.embed(chunks[b : b + 16]))
 
-    store.delete_by_url(url)
-    store.upsert_chunks(ids, chunks, embeddings, metas)
+    store.replace_chunks(ids, chunks, embeddings, [metadata] * len(chunks), url=url)
     return len(chunks)
 
 
@@ -136,8 +141,10 @@ def run(check_only: bool = False, only_id: str | None = None) -> None:
                 continue
 
             chash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            if store.get_existing_hash(url) == chash:
-                print(f"[{sid}] Content hash unchanged, skipping re-index.")
+            freshness = {"fetched_at": int(time.time()), "retrieved_on": date.today().isoformat(),
+                         "ttl_days": int(s.get("ttl_days", 30))}
+            if store.refresh_unchanged_source(url, sid, chash, llm.EMBED_MODEL, freshness):
+                print(f"[{sid}] Content unchanged, updated last checked date.")
                 skipped_count += 1
                 continue
 
@@ -170,22 +177,43 @@ def load_library(path: str = LIBRARY_FILE) -> list[dict]:
 
 
 def ingest_library(entries: list[dict]) -> int:
-    # Human-checked facts (source_type=library) beat web snippets in ranking.
-    store.delete_library_chunks()
+    ids, bodies, metadatas = [], [], []
     now = int(time.time())
     for e in entries:
         header = f"{e.get('title', e['id'])} · {e.get('country', 'global')} · {e.get('topic', 'general')}"
         body = f"{header}\n\n{e['text'].strip()}"
-        meta = {
+        ids.append(f"lib_{e['id']}")
+        bodies.append(body)
+        metadatas.append({
             "source_id": e["id"], "source_url": e["url"], "title": e.get("title", e["id"])[:200],
             "source_type": "library", "country": str(e.get("country", "global")),
             "topic": str(e.get("topic", "general")), "level": str(e.get("level", "any")),
             "language": "en", "published_at": 0, "fetched_at": now,
+            "verified_on": str(e.get("checked") or ""), "ttl_days": int(e.get("ttl_days", 30)),
             "content_hash": hashlib.sha256(body.encode("utf-8")).hexdigest(),
             "embed_model": llm.EMBED_MODEL,
-        }
-        store.upsert_chunks([f"lib_{e['id']}"], [body], llm.embed([body]), [meta])
+        })
+    store.replace_chunks(ids, bodies, llm.embed(bodies), metadatas)
     return len(entries)
+
+
+@contextmanager
+def index_writer():
+    index = Path(store.INDEX_DIR)
+    index.mkdir(parents=True, exist_ok=True)
+    # The operating system releases the lock even if ingestion is interrupted.
+    with (index / "ingest.lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("An ingest command is already writing to the index.") from None
+        yield
 
 
 if __name__ == "__main__":
@@ -194,8 +222,12 @@ if __name__ == "__main__":
     parser.add_argument("--only", type=str, default=None, help="Process only source with this id")
     parser.add_argument("--library", action="store_true", help="Ingest config/verified_facts.yaml only")
     args = parser.parse_args()
-    if args.library:
-        print(f"Library entries indexed: {ingest_library(load_library())}")
-        print(f"Total chunks in database: {store.count_chunks()}")
+    if args.check and not args.library:
+        run(check_only=True, only_id=args.only)
     else:
-        run(check_only=args.check, only_id=args.only)
+        with index_writer():
+            if args.library:
+                print(f"Library entries indexed: {ingest_library(load_library())}")
+                print(f"Total chunks in database: {store.count_chunks()}")
+            else:
+                run(only_id=args.only)
