@@ -72,11 +72,39 @@ FINAL_CITATION_CHECK = (
 
 import json
 import re
+from collections import Counter
+from unicodedata import name
 from typing import Any, Optional
 from app.models import StudentProfile
 
+def dominant_script(text: str) -> str:
+    scripts = Counter(name(char, "UNKNOWN").split()[0] for char in text if char.isalpha())
+    for script in ("UNKNOWN", "MODIFIER"):
+        scripts.pop(script, None)
+    return scripts.most_common(1)[0][0] if scripts else ""
 
 
+def detect_language(text: str) -> str:
+    script = dominant_script(text)
+    if not script:
+        return ""
+    if script == "LATIN":
+        words = set(re.findall(r"[^\W\d_]+", text.lower()))
+        if len(words & {"mujhe", "chahiye", "karna", "karun", "kaise", "kya", "batao",
+                        "karo", "dono", "aur", "hai", "hain", "mein", "hoon", "karu", "nahi"}) >= 2:
+            return "Hinglish"
+        if len(words & {"i", "the", "this", "that", "and", "for", "what", "should",
+                        "can", "my", "is", "your", "you", "to", "please", "in"}) >= 2:
+            return "English"
+        return ""
+    # Script names supply the instruction for scripts without a clear language alias.
+    if script == "GUJARATI":
+        return script.title()
+    if script == "DEVANAGARI" and re.search(r"(?<!\S)(क्या|मुझे|चाहिए|करना|बताएं|नहीं|दोनों|अपना)(?![\w])", text):
+        return "Hindi"
+    if script == "HANGUL":
+        return "Korean"
+    return f"the student's language using {script.title()} script"
 
 
 STATE_PATTERNS = [

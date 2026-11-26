@@ -12,6 +12,28 @@ client = TestClient(app)
 PLAN = {"profile_update": {}, "topic": "general", "needs_fresh": False, "queries": ["options"]}
 
 
+@pytest.mark.parametrize(("question", "language", "reply"), [
+    ("Should I pay this agent for a guaranteed seat?", "English", "Keep your payment details private."),
+    ("क्या मुझे बीकॉम करना चाहिए?", "Hindi", "अपने लक्ष्य के हिसाब से विकल्प देखें।"),
+    ("મારે કયો અભ્યાસક્રમ પસંદ કરવો જોઈએ?", "Gujarati", "તમારા લક્ષ્ય પ્રમાણે વિકલ્પ જુઓ."),
+    ("Mujhe B.Com karna chahiye ya CA ki preparation karun?", "Hinglish", "Dono options ka schedule compare karo."),
+])
+def test_chat_uses_question_language_over_profile_and_sources(monkeypatch, question, language, reply):
+    monkeypatch.setattr(main.llm, "plan", lambda *args: PLAN)
+    monkeypatch.setattr(main.retrieval, "retrieve", lambda **kwargs: ([], True))
+    monkeypatch.setattr(main.search, "web_search", lambda *args, **kwargs: [
+        {"title": "입학 안내", "snippet": "입학에 필요한 서류를 확인하세요.", "url": "https://example.gov/admissions", "region": "GLOBAL"}
+    ])
+
+    def answer(messages, *, system, temperature):
+        assert f"Reply in {language}." in system
+        assert "입학에 필요한 서류를 확인하세요." in system
+        return f"Support: {reply}"
+
+    monkeypatch.setattr(main.llm, "ask", answer)
+    response = client.post("/api/chat", json={"message": question, "profile": {"language": "Korean"}})
+    assert response.status_code == 200
+    assert response.json()["answer"] == reply
 
 
 def test_localized_reply_keeps_guidance_and_drops_uncited_study_time():
@@ -42,6 +64,17 @@ def test_scam_contact_must_appear_in_cited_official_evidence():
     assert not main._supported_scam_contacts("Fact: Call 5678 [1].", sources)
 
 
+def test_reply_removes_tracking_from_inline_links_and_sources(monkeypatch):
+    url = "https://example.gov/admissions?id=7&utm_source=mail&oai_link_source=chat#requirements"
+    phone = "[Call](tel:+9112345?oai_link_source=chat)"
+    monkeypatch.setattr(main.retrieval, "build_numbered_context", lambda *args, **kwargs: (
+        "Evidence", [{"id": "s1", "title": "Admissions guide", "url": url}],
+    ))
+    result = chat("Where is the admissions guide?", f"Open the guide at {url} [1]. {phone}")
+    clean = "https://example.gov/admissions?id=7#requirements"
+    assert clean in result["answer"] and "[Call](tel:+9112345)" in result["answer"]
+    assert result["sources"][0]["url"] == clean
+    assert "oai_link_source" not in str(result) and "utm_source" not in str(result)
 
 
 def test_scam_advice_has_no_generic_verification_note(monkeypatch):
@@ -66,6 +99,10 @@ def test_route_fact_requires_matching_passage_and_duration():
     ) == "Fact: इस विश्वविद्यालय में B.Com चार साल का है [1]"
     assert main._route_answer("Fact: B.Com takes four years [1] || An unrelated quote.", sources) == ""
     assert main._route_answer("Support: Everyone can combine both routes.", sources) == ""
+    assert main._route_answer(
+        "Fact: Bachelor of Commerce lasts four years [1] || Bachelor of Commerce lasts four years",
+        sources, "DEVANAGARI",
+    ) == ""
 
 
 def test_prompts_keep_distress_and_scam_guidance_distinct():

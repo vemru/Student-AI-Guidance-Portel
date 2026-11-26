@@ -4,8 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from app.models import ChatRequest, ChatResponse, Source, StudentProfile, Profile
-from app.prompts import FINAL_CITATION_CHECK, PLANNER_SYSTEM_PROMPT, build_counselor_prompt, extract_profile_updates, format_counseling_plan
+from app.models import ChatRequest, ChatResponse, Source, StudentProfile, Profile, strip_tracking_links
+from app.prompts import FINAL_CITATION_CHECK, PLANNER_SYSTEM_PROMPT, build_counselor_prompt, detect_language, dominant_script, extract_profile_updates, format_counseling_plan
 from app.retrieval import build_contextual_query
 from app.sources import country_code, is_blocked, is_recent_publication, label_source, matches_region
 import app.llm as llm
@@ -42,10 +42,12 @@ def _supported_scam_contacts(line, sources):
     return False
 
 
-def _route_answer(answer, sources):
+def _route_answer(answer, sources, reply_script=""):
     lines = []
     for line in answer.splitlines():
         claim, _, quote = line.partition(" || ")
+        if reply_script and dominant_script(claim.partition(":")[2]) != reply_script:
+            continue
         markers = list(_MARKER_RE.finditer(claim))
         if len(markers) == 1 and claim.startswith("Fact:") and markers[0][1].isdigit():
             index = int(markers[0][1])
@@ -238,6 +240,7 @@ def chat(req: ChatRequest):
     if not req.messages:
         raise HTTPException(status_code=400, detail="Messages list cannot be empty")
     user_msg = req.messages[-1].content
+    language = detect_language(user_msg)
     msg_payloads = [{"role": m.role, "content": m.content} for m in req.messages]
     current_profile = (req.profile or StudentProfile()).model_dump(include=set(Profile.model_fields))
 
@@ -331,13 +334,17 @@ def chat(req: ChatRequest):
             "Use the exact spelling and punctuation of the passage for that quote. Put a supported fact for each route "
             "when available, including stated duration and start steps, before uncertainties or questions."
         )
+    if language:
+        system_prompt += f"\nReply in {language}. Sources may be in other languages; keep the reply in the student's language and writing script. Do not transliterate."
+    if language == "Hinglish":
+        system_prompt += " Use conversational Hindi mixed with English in Latin script."
     try:
         answer = llm.ask(msg_payloads, system=system_prompt, temperature=0.3)
     except Exception:
         raise HTTPException(status_code=502, detail="The counselor is unavailable. Please try again.") from None
     answer = answer.replace("【", "[").replace("】", "]")
     if topic == "route_comparison":
-        answer = _route_answer(answer, candidate_sources)
+        answer = _route_answer(answer, candidate_sources, dominant_script(user_msg))
     if topic in ("admission_scam", "distress"):
         answer = "\n".join(line for line in answer.splitlines() if _supported_scam_contacts(line, candidate_sources))
     if topic == "admission_scam":
@@ -345,7 +352,7 @@ def chat(req: ChatRequest):
     answer = format_counselor_answer(answer, len(candidate_sources),
                                      preserve_unlabeled=bool(skip_retrieval) or topic in ("crisis", "distress", "admission_scam"),
                                      requires_evidence=not skip_retrieval and topic not in ("distress", "admission_scam") and (needs_fresh or job_outlook),
-                                     localized=bool(current_profile.get("language") and current_profile["language"].lower() not in ("en", "english")))
+                                     localized=bool(language and language != "English"))
     if not answer:
         raise HTTPException(status_code=502, detail="The counselor is unavailable. Please try again.")
     answer = soften_eligibility(answer)
@@ -361,11 +368,11 @@ def chat(req: ChatRequest):
     cited_sources, marker_positions = [], {}
     for idx, s in enumerate(candidate_sources, start=1):
         if idx in cited_nums or s.get("url", "") in answer:
-            cited_sources.append(Source(**s))
+            cited_sources.append(Source(**{key: strip_tracking_links(value) if isinstance(value, str) else value for key, value in s.items()}))
             marker_positions[idx] = len(cited_sources)
     answer = align_inline_citations(answer, marker_positions)
     return ChatResponse(
-        answer=answer,
+        answer=strip_tracking_links(answer),
         sources=cited_sources,
         profile_update=profile_update,
         profile=merged_profile,

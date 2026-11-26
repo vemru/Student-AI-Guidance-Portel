@@ -1,4 +1,5 @@
 import re
+from urllib.parse import unquote_plus
 from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -81,6 +82,17 @@ class Source(BaseModel):
     snippet: str = ""; date: Optional[str] = None; label: str = "OFFICIAL"
 
 
+def strip_tracking_links(text: str) -> str:
+    def clean(match):
+        url = match[0].rstrip(".,;!")
+        base, _, query = url.partition("?")
+        params, hash_mark, fragment = query.partition("#")
+        retained = [part for part in params.split("&") if part and not re.match(
+            r"^(?:utm_.*|oai_link_source|fbclid|gclid|dclid|msclkid|igshid|mc_c[ie]d|trk|_ga)$",
+            unquote_plus(part.partition("=")[0]), re.I)]
+        return base + ("?" + "&".join(retained) if retained and not base.lower().startswith("tel:") else "") + hash_mark + fragment + match[0][len(url):]
+
+    return re.sub(r'(?i)(?:(?:https?://|//|tel:)[^\s<>")\]]+?|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>")\]]*?)?)\?[^\s<>")\]]+', clean, text)
 
 
 class ChatResponse(BaseModel):
