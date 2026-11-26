@@ -4,15 +4,12 @@ from datetime import date, datetime
 from urllib.parse import urlparse
 
 BLOCKED_DOMAINS = [d.strip().lower() for d in os.getenv("BLOCKED_DOMAINS", "reddit.com").split(",") if d.strip()]
+BLOCKED_URL_PARTS = [p.strip().lower() for p in os.getenv("BLOCKED_URL_PARTS", "appendix-1.pdf").split(",") if p.strip()]
 COMMUNITY_PATTERNS = [r"reddit\.com", r"quora\.com", r"medium\.com", r"discord\.com",
                       r"facebook\.com", r"twitter\.com", r"x\.com", r"linkedin\.com/posts"]
-OFFICIAL_PATTERNS = [r"\.gov(\.[a-z]{2})?$", r"\.gob\.[a-z]{2}$", r"\.go\.[a-z]{2}$",
-                     r"\.nic\.in$", r"\.ac\.in$", r"\.ac\.[a-z]{2}$", r"\.gc\.ca$"]
-OFFICIAL_ALLOWLIST = ["bls.gov", "onetonline.org", "unesco.org", "uis.unesco.org", "daad.de",
-                      "educanada.ca", "jobbank.gc.ca", "ucas.com", "nationalcareers.service.gov.uk",
-                      "scholarships.gov.in", "samarth.edu.in", "aicte-india.org", "ugc.ac.in",
-                      "worldbank.org", "oecd.org", "europa.eu"]
+OFFICIAL_FILE = "config/official_publishers.yaml"
 _YAML_SOURCES: list[dict] | None = None
+_OFFICIAL: dict[str, dict] | None = None
 
 
 def _get_yaml_sources() -> list[dict]:
@@ -28,6 +25,20 @@ def _get_yaml_sources() -> list[dict]:
     return _YAML_SOURCES
 
 
+def _get_official() -> dict[str, dict]:
+    global _OFFICIAL
+    if _OFFICIAL is None:
+        try:
+            import yaml
+            with open(OFFICIAL_FILE, encoding="utf-8") as f:
+                rows = yaml.safe_load(f) or {}
+            _OFFICIAL = {str(domain).lower().strip(): row for domain, row in rows.items()
+                         if isinstance(row, dict)}
+        except Exception:
+            _OFFICIAL = {}
+    return _OFFICIAL
+
+
 def get_domain(url: str) -> str:
     try:
         parsed = urlparse(url)
@@ -36,6 +47,16 @@ def get_domain(url: str) -> str:
         return re.sub(r"^www\.", "", parsed.hostname or "")
     except Exception:
         return ""
+
+
+def official_publisher(url: str) -> dict | None:
+    domain = get_domain(url)
+    if not domain:
+        return None
+    for allowed, row in _get_official().items():
+        if domain == allowed or domain.endswith("." + allowed):
+            return row
+    return None
 
 
 COUNTRY_NAMES = {
@@ -56,8 +77,15 @@ def country_code(value: str | None) -> str | None:
     return None
 
 
+def region_code(value: str | None) -> str | None:
+    name = value.strip().upper() if isinstance(value, str) else ""
+    if re.fullmatch(r"[A-Z]{2}(?:-[A-Z0-9]{1,3})?", name):
+        return name
+    return country_code(value)
+
+
 def source_region(url: str, title: str = "", metadata_region: str | None = None) -> str | None:
-    region = country_code(metadata_region)
+    region = region_code(metadata_region)
     if region:
         return region
     domain = get_domain(url)
@@ -66,36 +94,29 @@ def source_region(url: str, title: str = "", metadata_region: str | None = None)
     for row in _get_yaml_sources():
         if row["url"].rstrip("/") == url.rstrip("/") and country_code(row.get("country")):
             return country_code(row["country"])
-    suffix = domain.rsplit(".", 1)[-1]
-    if suffix in ("gov", "mil"):
-        return "US"
-    if "." in domain and re.fullmatch(r"[a-z]{2}", suffix):
-        return country_code(suffix)
-    matches = {code for name, code in COUNTRY_NAMES.items()
-               if len(name) > 3 and code != "GLOBAL" and re.search(r"\b" + re.escape(name) + r"\b", title, re.I)}
-    return matches.pop() if len(matches) == 1 else None
+    publisher = official_publisher(url)
+    return region_code(publisher.get("region")) if publisher else None
 
 
 def matches_region(country, url, title="", metadata_region=None):
     region = source_region(url, title, metadata_region)
-    return region == "GLOBAL" or (region is not None and region == country)
+    if region == "GLOBAL":
+        return True
+    return bool(country) and region is not None and (
+        region == country or region.startswith(f"{country}-"))
 
 
 def is_blocked(url: str) -> bool:
-    return any(b in get_domain(url) for b in BLOCKED_DOMAINS)
+    return (any(b in get_domain(url) for b in BLOCKED_DOMAINS)
+            or any(part in (url or "").lower() for part in BLOCKED_URL_PARTS))
 
 
 def label_source(url: str) -> str:
-    domain = get_domain(url)
-    if not domain:
+    if not get_domain(url):
         return "OTHER"
-    if any(get_domain(row["url"]) == domain for row in _get_yaml_sources()) or any(
-        domain == a or domain.endswith("." + a) for a in OFFICIAL_ALLOWLIST
-    ):
+    if official_publisher(url):
         return "OFFICIAL"
-    if any(re.search(pat, domain) for pat in OFFICIAL_PATTERNS):
-        return "OFFICIAL"
-    if any(re.search(pat, domain) for pat in COMMUNITY_PATTERNS):
+    if any(re.search(pat, get_domain(url)) for pat in COMMUNITY_PATTERNS):
         return "COMMUNITY"
     return "OTHER"
 

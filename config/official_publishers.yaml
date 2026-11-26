@@ -1,0 +1,231 @@
+# Official publisher allowlist. OFFICIAL labels come only from these domains.
+# Keys are registrable hosts; publisher and region are display metadata.
+
+acpc.gujarat.gov.in:
+  publisher: "Admission Committee for Professional Courses, Gujarat"
+  region: IN-GJ
+aicte-india.org:
+  publisher: "All India Council for Technical Education"
+  region: IN
+aicte.gov.in:
+  publisher: "All India Council for Technical Education"
+  region: IN
+anerkennung-in-deutschland.de:
+  publisher: "Recognition in Germany"
+  region: DE
+australiaawards.com.au:
+  publisher: "Australia Awards"
+  region: AU
+auswaertiges-amt.de:
+  publisher: "Federal Foreign Office"
+  region: DE
+bccnm.ca:
+  publisher: "British Columbia College of Nurses and Midwives"
+  region: CA
+bls.gov:
+  publisher: "U.S. Bureau of Labor Statistics"
+  region: US
+canada.ca:
+  publisher: "Government of Canada"
+  region: CA
+caraga.ched.gov.ph:
+  publisher: "Commission on Higher Education, Caraga"
+  region: PH
+cdn.nios.ac.in:
+  publisher: "National Institute of Open Schooling"
+  region: IN
+cetonline.karnataka.gov.in:
+  publisher: "Karnataka Examinations Authority"
+  region: IN
+cno.org:
+  publisher: "College of Nurses of Ontario"
+  region: CA
+daad.de:
+  publisher: "German Academic Exchange Service (DAAD)"
+  region: DE
+dghs.mohfw.gov.in:
+  publisher: "Directorate General of Health Services, Ministry of Health and Family Welfare"
+  region: IN
+dgt.gov.in:
+  publisher: "Directorate General of Training"
+  region: IN
+dhet.gov.za:
+  publisher: "Department of Higher Education and Training, South Africa"
+  region: ZA
+e-tesda.gov.ph:
+  publisher: "TESDA Online Program"
+  region: PH
+eapcet.tgche.ac.in:
+  publisher: "Telangana Council of Higher Education"
+  region: IN
+educanada.ca:
+  publisher: "EduCanada"
+  region: CA
+education.go.ke:
+  publisher: "Ministry of Education, Kenya"
+  region: KE
+education.gov.ng:
+  publisher: "Federal Ministry of Education, Nigeria"
+  region: NG
+education.gov.za:
+  publisher: "Department of Higher Education and Training, South Africa"
+  region: ZA
+erasmus-plus.ec.europa.eu:
+  publisher: "Erasmus+"
+  region: EU
+ets.org:
+  publisher: "Educational Testing Service"
+  region: GLOBAL
+eures.europa.eu:
+  publisher: "EURES"
+  region: EU
+europa.eu:
+  publisher: "European Union"
+  region: EU
+europass.europa.eu:
+  publisher: "Europass"
+  region: EU
+gov.uk:
+  publisher: "Government of the United Kingdom"
+  region: GB
+gujacpc.admissions.nic.in:
+  publisher: "Admission Committee for Professional Courses, Gujarat"
+  region: IN-GJ
+gujdiploma.admissions.nic.in:
+  publisher: "Admission Committee for Professional Diploma Courses, Gujarat"
+  region: IN-GJ
+hef.co.ke:
+  publisher: "Higher Education Loans Board, Kenya"
+  region: KE
+i4c.mha.gov.in:
+  publisher: "Indian Cyber Crime Coordination Centre"
+  region: IN
+icai-call-sahayata.icai.org:
+  publisher: "Institute of Chartered Accountants of India"
+  region: IN
+icmai.in:
+  publisher: "Institute of Cost Accountants of India"
+  region: IN
+ielts.org:
+  publisher: "IELTS"
+  region: GLOBAL
+india.gov.in:
+  publisher: "National Portal of India"
+  region: IN
+jamb.gov.ng:
+  publisher: "Joint Admissions and Matriculation Board"
+  region: NG
+jobbank.gc.ca:
+  publisher: "Job Bank, Canada"
+  region: CA
+kuccps.net:
+  publisher: "Kenya Universities and Colleges Central Placement Service"
+  region: KE
+nationalcareers.service.gov.uk:
+  publisher: "National Careers Service"
+  region: GB
+nckenya.com:
+  publisher: "Nursing Council of Kenya"
+  region: KE
+ncsbn.org:
+  publisher: "National Council of State Boards of Nursing"
+  region: US
+nios.ac.in:
+  publisher: "National Institute of Open Schooling"
+  region: IN
+nmcn.gov.ng:
+  publisher: "Nursing and Midwifery Council of Nigeria"
+  region: NG
+nnas.ca:
+  publisher: "National Nursing Assessment Service"
+  region: CA
+nqr.gov.in:
+  publisher: "National Qualifications Register"
+  region: IN
+nta.ac.in:
+  publisher: "National Testing Agency"
+  region: IN
+nuc.edu.ng:
+  publisher: "National Universities Commission"
+  region: NG
+nurses.ab.ca:
+  publisher: "College of Registered Nurses of Alberta"
+  region: CA
+oecd.org:
+  publisher: "OECD"
+  region: GLOBAL
+onetonline.org:
+  publisher: "O*NET OnLine"
+  region: US
+pib.gov.in:
+  publisher: "Press Information Bureau"
+  region: IN
+polycet.sbtet.telangana.gov.in:
+  publisher: "State Board of Technical Education and Training, Telangana"
+  region: IN
+qqi.ie:
+  publisher: "Quality and Qualifications Ireland"
+  region: IE
+samarth.edu.in:
+  publisher: "Samarth"
+  region: IN
+scholarships.gov.in:
+  publisher: "National Scholarship Portal"
+  region: IN
+sdmis.nios.ac.in:
+  publisher: "National Institute of Open Schooling"
+  region: IN
+spuvvn.edu:
+  publisher: "Sardar Patel University"
+  region: IN-GJ
+ssc.gov.in:
+  publisher: "Staff Selection Commission"
+  region: IN
+studyaustralia.gov.au:
+  publisher: "Study Australia"
+  region: AU
+studyinjapan.go.jp:
+  publisher: "Study in Japan"
+  region: JP
+tesda.gov.ph:
+  publisher: "Technical Education and Skills Development Authority"
+  region: PH
+tgeapcet.nic.in:
+  publisher: "Telangana Council of Higher Education"
+  region: IN
+tgpolycet.nic.in:
+  publisher: "Department of Technical Education, Telangana"
+  region: IN
+ucas.com:
+  publisher: "UCAS"
+  region: GB
+ugc.ac.in:
+  publisher: "University Grants Commission"
+  region: IN
+ugc.gov.in:
+  publisher: "University Grants Commission"
+  region: IN
+uis.unesco.org:
+  publisher: "UNESCO Institute for Statistics"
+  region: GLOBAL
+unesco.org:
+  publisher: "UNESCO"
+  region: GLOBAL
+uni-assist.de:
+  publisher: "uni-assist"
+  region: DE
+universitiesfund.go.ke:
+  publisher: "Universities Fund, Kenya"
+  region: KE
+upsc.gov.in:
+  publisher: "Union Public Service Commission"
+  region: IN
+uscis.gov:
+  publisher: "U.S. Citizenship and Immigration Services"
+  region: US
+worldbank.org:
+  publisher: "World Bank"
+  region: GLOBAL
+www2.nzqa.govt.nz:
+  publisher: "New Zealand Qualifications Authority"
+  region: NZ

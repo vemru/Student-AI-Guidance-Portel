@@ -1,7 +1,6 @@
 import argparse
 import hashlib
 import os
-import re
 import sys
 import time
 from contextlib import contextmanager
@@ -10,9 +9,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.robotparser import RobotFileParser
 import httpx
-import trafilatura
 import yaml
 
+from app import extract
 import app.llm as llm
 import app.store as store
 
@@ -38,14 +37,12 @@ def is_allowed_by_robots(url: str) -> bool:
     return ROBOTS_CACHE[base].can_fetch(USER_AGENT, url)
 
 
-def fetch_text_and_title(url: str) -> tuple[str, str]:
-    resp = httpx.get(url, headers={"User-Agent": USER_AGENT}, timeout=15.0, follow_redirects=True)
-    resp.raise_for_status()
-    html = resp.text
-    title_match = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
-    title = title_match.group(1).strip() if title_match else url
-    title = re.sub(r"\s+", " ", title)
-    text = trafilatura.extract(html, include_comments=False, include_tables=True) or ""
+def fetch_text_and_title(url: str, source: dict | None = None) -> tuple[str, str]:
+    text, title = extract.fetch_text_and_title(url, source, USER_AGENT)
+    if extract.is_pdf(url, source):
+        text = extract.clean_garbled_text(text)
+        for warning in extract.low_text_report(text):
+            print(f"Warning: low text {warning} ({url})")
     return text.strip(), title
 
 
@@ -128,7 +125,7 @@ def run(check_only: bool = False, only_id: str | None = None) -> None:
                 fail_count += 1
                 continue
 
-            text, title = fetch_text_and_title(url)
+            text, title = fetch_text_and_title(url, s)
             length = len(text)
             if check_only:
                 status = "OK" if length >= 100 else "LOW TEXT (<100 chars - check if JS-rendered)"
