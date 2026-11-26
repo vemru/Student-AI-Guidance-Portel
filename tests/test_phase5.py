@@ -35,13 +35,13 @@ def test_retrieval_eval_full_ablation_cells():
     expected = {
         "text": "official outlook text",
         "similarity": 0.25,
-        "metadata": {"source_type": "official", "fetched_at": now,
+        "metadata": {"source_type": "official", "fetched_at": now, "country": "US",
                      "source_url": "https://gov.example/outlook", "title": "Outlook"},
     }
     distractors = [{
         "text": f"distractor {i}",
         "similarity": 0.30,
-        "metadata": {"source_type": "official", "fetched_at": fresh_old,
+        "metadata": {"source_type": "official", "fetched_at": fresh_old, "country": "US",
                      "source_url": f"https://example{i}.gov/page", "title": f"D{i}"},
     } for i in range(6)]
 
@@ -73,7 +73,7 @@ def test_retrieval_no_live_skips_search_entirely():
     chunks = [{
         "text": "official outlook text",
         "similarity": 0.9,
-        "metadata": {"source_type": "official", "fetched_at": now,
+        "metadata": {"source_type": "official", "fetched_at": now, "country": "US",
                      "source_url": "https://gov.example/outlook", "title": "Outlook"},
     }]
     questions = [{"id": "q1", "question": "job outlook check", "country": "US",

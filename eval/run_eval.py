@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.abspath("."))
 import app.llm as llm  # noqa: E402
 import app.retrieval as retrieval  # noqa: E402
 import app.search as search  # noqa: E402
+from app.sources import country_code  # noqa: E402
 
 QUESTIONS_FILE = "eval/questions.json"
 RETRIEVAL_FILE = "eval/retrieval_questions.json"
@@ -53,43 +54,54 @@ def _note_not_run(questions: list, i: int) -> None:
 def _wrap_counts(counts: dict) -> tuple:
     """Send llm.plan/llm.ask through counting wrappers; returns the originals."""
     plan, ask = llm.plan, llm.ask
+    planning = False
 
     def counted_plan(*a, **k):
+        nonlocal planning
         counts["planner"] += 1
-        return plan(*a, **k)
+        planning = True
+        try:
+            return plan(*a, **k)
+        finally:
+            planning = False
 
     def counted_ask(*a, **k):
-        counts["answer"] += 1
+        counts["planner_requests" if planning else "answer"] += 1
         return ask(*a, **k)
 
     llm.plan, llm.ask = counted_plan, counted_ask
     return plan, ask
 
 
-def live_context_urls(chunks: list, q_text: str) -> list:
+def live_context_urls(chunks: list, q_text: str, country: str | None) -> list:
+    from app.main import filter_live_results
+
     try:
         live = search.web_search(q_text, num_results=5,
-                                 prefer_recent="job" in q_text.lower())
+                                 prefer_recent="job" in q_text.lower(), country=country)
     except Exception:
         live = []
     _, ctx_sources = retrieval.build_numbered_context(
-        chunks, live_results=live, max_sources=6)
+        chunks, live_results=filter_live_results(live, country), max_sources=6)
     return [s.get("url") for s in ctx_sources]
 
 
 def eval_retrieval_item(item: dict, with_live: bool) -> tuple:
-    q_text, country = item["question"], item.get("country")
+    q_text, country = item["question"], country_code(item.get("country"))
+    if country == "GLOBAL":
+        country = None
     expected = set(item.get("expected_urls", []))
     marks, got_urls = {}, {}
     for label, use_rerank in (("rerank_on", True), ("rerank_off", False)):
         chunks, needs_live = retrieval.retrieve(
-            query=q_text, country=country, top_k=6, rerank=use_rerank)
-        urls = [c.get("metadata", {}).get("source_url") for c in chunks]
+            query=q_text, country=country, top_k=6, rerank=use_rerank, regional_only=True)
+        chunks = retrieval.filter_regional_chunks(chunks, country)
+        _, sources = retrieval.build_numbered_context(chunks)
+        urls = [source["url"] for source in sources]
         marks[f"{label}_index"] = any(u in expected for u in urls)
         got_urls[f"{label}_index"] = urls
-        if with_live and needs_live:
-            # production gate would fire; live results enter first, like main.py
-            urls = live_context_urls(chunks, q_text)
+        if with_live and (needs_live or not retrieval.has_two_strong_sources(chunks)):
+            urls = live_context_urls(chunks, q_text, country)
         if with_live:
             marks[f"{label}_live"] = any(u in expected for u in urls)
             got_urls[f"{label}_live"] = urls
@@ -124,7 +136,7 @@ def run_retrieval(questions: list, with_live: bool = True) -> dict:
 
 
 def run_answers(questions: list, split: str, out_path: str, with_live: bool = True,
-                stop_on_error: bool = False) -> None:
+                stop_on_error: bool = False) -> bool:
     from fastapi.testclient import TestClient
     from app.main import app
 
@@ -132,7 +144,7 @@ def run_answers(questions: list, split: str, out_path: str, with_live: bool = Tr
     original = search.web_search
     if not with_live:
         search.web_search = lambda *a, **k: []
-    counts = {"planner": 0, "answer": 0}
+    counts = {"planner": 0, "planner_requests": 0, "answer": 0}
     original_plan, original_ask = _wrap_counts(counts)
     try:
         rows = []
@@ -141,6 +153,7 @@ def run_answers(questions: list, split: str, out_path: str, with_live: bool = Tr
             if q.get("profile"):
                 body["profile"] = q["profile"]
             t0 = time.monotonic()
+            previous_counts = counts.copy()
             try:
                 resp = client.post("/api/chat", json=body)
                 try:
@@ -150,27 +163,35 @@ def run_answers(questions: list, split: str, out_path: str, with_live: bool = Tr
             except Exception as exc:
                 rows.append((q, None, None, f"request failed: {exc}", []))
                 print(f"[{q['id']}] ERROR request failed")
+                write_report(rows, split, out_path, with_live)
                 if stop_on_error:
                     _note_not_run(questions, i)
                     break
                 continue
+            finally:
+                print(f"[{q['id']}] "
+                      f"planner={counts['planner'] - previous_counts['planner']} "
+                      f"planner_requests={counts['planner_requests'] - previous_counts['planner_requests']} "
+                      f"answer={counts['answer'] - previous_counts['answer']}")
             latency = time.monotonic() - t0
-            if resp.status_code != 200:
-                detail = data.get("detail", "unknown error")
+            if resp.status_code != 200 or not (data.get("answer") or "").strip():
+                detail = data.get("detail", "empty answer" if resp.status_code == 200 else "unknown error")
                 rows.append((q, None, latency, f"HTTP {resp.status_code}: {detail}", []))
-                print(f"[{q['id']}] ERROR HTTP {resp.status_code}")
+                print(f"[{q['id']}] ERROR HTTP {resp.status_code}: {detail}")
                 if stop_on_error:
                     _note_not_run(questions, i)
+                    write_report(rows, split, out_path, with_live)
                     break
             else:
                 rows.append((q, data.get("answer", ""), latency, None, data.get("sources", [])))
                 print(f"[{q['id']}] {latency:.1f}s, {len(rows[-1][4])} source(s)")
-        write_report(rows, split, out_path, with_live)
+            write_report(rows, split, out_path, with_live)
     finally:
         search.web_search = original
         llm.plan, llm.ask = original_plan, original_ask
     print(f"\nReport written to {out_path} — grade it against eval/scoring_sheet.md")
     print(f"LLM calls: planner={counts['planner']} answer={counts['answer']}")
+    return bool(rows) and len(rows) == len(questions) and not any(row[3] for row in rows)
 
 
 def write_report(rows: list, split: str, out_path: str, with_live: bool) -> None:
@@ -203,8 +224,10 @@ def write_report(rows: list, split: str, out_path: str, with_live: bool) -> None
             else:
                 lines.append("Sources: none")
         lines.append("")
-    with open(out_path, "w", encoding="utf-8") as f:
+    staged_path = f"{out_path}.tmp"
+    with open(staged_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
+    os.replace(staged_path, out_path)
 
 
 def main() -> None:
@@ -229,12 +252,15 @@ def main() -> None:
             picked, unknown = select_only(picked, args.only)
             if unknown:
                 parser.error(f"unknown question id for split {args.split}: {', '.join(unknown)}")
-        run_answers(picked, args.split, args.out, with_live=with_live,
-                    stop_on_error=args.stop_on_error)
+        if not run_answers(picked, args.split, args.out, with_live=with_live, stop_on_error=args.stop_on_error):
+            sys.exit(1)
         return
 
     result = run_retrieval(load_questions(RETRIEVAL_FILE), with_live=with_live)
     n, cells = result["total"], result["cells"]
+    if not n:
+        print("INCOMPLETE: no retrieval questions")
+        sys.exit(2)
 
     def pct(h: int) -> str:
         return f"({100 * h / n:.1f}%) hit@6" if n else "hit@6"
