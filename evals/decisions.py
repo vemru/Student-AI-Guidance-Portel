@@ -6,6 +6,8 @@ from pathlib import Path
 import httpx
 from dotenv import dotenv_values
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 MODEL = "perplexity/pplx-decider-v1.3:free"
 ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 LOCAL_MODEL = "llama3.2:3b"
@@ -69,6 +71,7 @@ def actionable_applies(state):
 
 
 def judge(client, state, key, checks=CHECKS):
+    """Send every active check to the Decisions endpoint in one request."""
     active = {name: check for name, check in checks.items()
               if name != "actionable" or actionable_applies(state)}
     questions = {

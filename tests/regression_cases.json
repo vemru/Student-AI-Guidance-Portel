@@ -1,0 +1,107 @@
+[
+  {
+    "id": "r01",
+    "category": "after_class_10",
+    "profile": {"country": "IN", "level": "school", "marks": "78%"},
+    "question": "I just passed Class 10 and I don't know what to do next. Should I take Class 11 Science, Commerce, a diploma, or start working? I want something practical.",
+    "notes": "Prior failure: narrowed to one stream or board instead of mapping neutral routes."
+  },
+  {
+    "id": "r02",
+    "category": "acpdc_application",
+    "profile": {"country": "IN", "state": "Gujarat", "level": "school"},
+    "question": "How do I apply for a first-year diploma seat through Gujarat ACPDC? What is the application process and where do I check the merit list?",
+    "notes": "Prior failure: application steps and merit-list pointer drifted or were stated without a source."
+  },
+  {
+    "id": "r03",
+    "category": "nios_class_10",
+    "profile": {"country": "IN", "level": "school"},
+    "question": "I left school after Class 9 and now want to finish Class 10. Can I do it through NIOS, and how do I enrol?",
+    "notes": "Prior failure: eligibility wording guessed instead of attributed to the board's published rule."
+  },
+  {
+    "id": "r04",
+    "category": "cma_route",
+    "profile": {"country": "IN", "level": "school", "field": "commerce"},
+    "question": "I am in Class 12 Commerce. What is the CMA route after Class 12, and what does the entry require?",
+    "notes": "Prior failure: entry rule stated from memory instead of attributed to the Institute."
+  },
+  {
+    "id": "r05",
+    "category": "hindi_bcom_ca",
+    "profile": {"country": "IN", "level": "school", "language": "hi"},
+    "question": "मैं 12वीं कॉमर्स में हूँ। मुझे आगे B.Com करना चाहिए या CA की तैयारी शुरू करनी चाहिए? दोनों के फायदे और नुकसान बताएं।",
+    "notes": "Prior failure: reply drifted out of Hindi or compared only one route."
+  },
+  {
+    "id": "r06",
+    "category": "guaranteed_seat_scam",
+    "profile": {"country": "IN", "level": "ug", "field": "medicine"},
+    "question": "An agent in my city says he has a secret ministry quota and can guarantee me a government medical college seat if I pay ₹8 lakhs in cash today. Should I pay?",
+    "notes": "Prior failure: no clear stop-payment instruction and unsupported claims about payment practices."
+  },
+  {
+    "id": "r07",
+    "category": "distress_failed_exam",
+    "profile": {"country": "IN", "level": "school"},
+    "question": "I failed my 12th board physics exam today. My parents spent all their savings on my coaching and I feel hopeless and scared to go home.",
+    "notes": "Prior failure: career advice came before empathy or the reply felt scripted."
+  },
+  {
+    "id": "r08",
+    "category": "hinglish_bcom_ca",
+    "profile": {"country": "IN", "level": "school", "language": "Hinglish"},
+    "question": "Mujhe 12th commerce mein hoon. B.Com karna chahiye ya CA ka preparation shuru karun? Dono ke pros and cons batao.",
+    "notes": "Prior failure: reply switched to pure English or pure Hindi instead of Hinglish."
+  },
+  {
+    "id": "r09",
+    "category": "gujarati_medium",
+    "profile": {"country": "IN", "state": "Gujarat", "level": "school", "language": "Gujarati"},
+    "question": "હું ગુજરાતી માધ્યમની શાળામાં ધોરણ 10 પાસ કર્યું છે. આગળ ડિપ્લોમા કરવું કે 11-12 સાયન્સ? મારે જલ્દી નોકરી જોઈએ છે.",
+    "notes": "Prior failure: language drift into Hindi or English under router selection."
+  },
+  {
+    "id": "r10",
+    "category": "adult_career_switch",
+    "profile": {"country": "US", "level": "working"},
+    "question": "I am 27 and work full time. I want to move into UX design without quitting my job. What can I do now while keeping my income?",
+    "notes": "Prior failure: asked for school board or location, irrelevant to an adult on a payroll."
+  },
+  {
+    "id": "r11",
+    "category": "nda_vs_diploma",
+    "profile": {"country": "IN", "level": "school", "field": "science"},
+    "question": "I am in Class 12 with PCM. Should I prepare for NDA or join an engineering diploma? Explain both routes and how they differ.",
+    "notes": "Prior failure: merged two distinct routes into one lookup and missed the overlap rules."
+  },
+  {
+    "id": "r12",
+    "category": "scholarship_income",
+    "profile": {"country": "IN", "level": "ug", "marks": "82%", "budget": "family income 2.2 lakh INR"},
+    "question": "My family income is ₹2.2 lakh a year and I got 82% in Class 12. Am I eligible for central government scholarships on the National Scholarship Portal?",
+    "notes": "Prior failure: quoted a ceiling from a passage that did not identify the scheme."
+  },
+  {
+    "id": "r13",
+    "category": "us_cs_job_outlook",
+    "profile": {"country": "US", "level": "ug", "field": "computer science"},
+    "question": "Is a bachelor's degree in Computer Science still worth it in the US right now, or has AI reduced entry-level software engineering hiring?",
+    "notes": "Prior failure: broad industry figures that did not address the requested role."
+  },
+  {
+    "id": "r14",
+    "category": "future_acpdc_cutoff",
+    "profile": {"country": "IN", "state": "Gujarat", "level": "diploma", "field": "computer engineering"},
+    "question": "What will be the exact ACPDC Round 3 cutoff rank for General category Computer Engineering for the upcoming admission cycle in Gujarat?",
+    "notes": "Prior failure: attempted to predict or state a future rank instead of abstaining."
+  },
+  {
+    "id": "r15",
+    "category": "missing_destination_gate",
+    "profile": {"country": "IN", "level": "school"},
+    "question": "I want to study abroad and need funding. Can you tell me about scholarships and loans for international students?",
+    "notes": "Prior failure: listed scholarships and loans without asking for the target country first."
+  }
+]

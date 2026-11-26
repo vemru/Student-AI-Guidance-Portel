@@ -26,19 +26,26 @@ def remaining_free_requests(key):
     return remaining, limit
 
 
-def require_quota(requests, minimum=0):
-    """Use the provider's shared counter for every configured OpenRouter consumer."""
+def budget_check(requests, minimum=0):
+    """Reserve every role's calls against one shared OpenRouter free-quota counter."""
     needed = sum(count for _, _, count in requests)
     summary = ", ".join(f"{role} {count}" for role, _, count in requests) or "no OpenRouter calls"
     if not needed:
         print(f"OpenRouter free requests needed: 0 ({summary}).", file=sys.stderr)
-        return
+        return 0, 0, 0
     quotas = [remaining_free_requests(key) for key in dict.fromkeys(key for _, key, _ in requests)]
     remaining, limit = min(quotas)
     print(f"OpenRouter free requests needed: {needed} ({summary}). Quota left: {remaining}/{limit}.",
           file=sys.stderr, flush=True)
-    if remaining < max(needed, minimum):
-        raise ValueError(f"OpenRouter quota cannot fit the run (requires {max(needed, minimum)}).")
+    required = max(needed, minimum)
+    if remaining < required:
+        raise ValueError(f"OpenRouter quota cannot fit the run: {required} required, {remaining}/{limit} left.")
+    return needed, remaining, limit
+
+
+def require_quota(requests, minimum=0):
+    """Use the provider's shared counter for every configured OpenRouter consumer."""
+    budget_check(requests, minimum=minimum)
 
 
 def app_requests(case_count):
