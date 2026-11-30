@@ -1,83 +1,52 @@
 # Student AI Guidance Portal
 
-A college capstone demo: an AI counselor for students at any level, field and
-country. It gives guidance on courses, colleges, scholarships and career paths,
-and cites sources for every fact. When evidence is thin it says what it could
-not verify. There are no accounts and no server-side chat history: the profile
-and chat stay in the browser.
+A college project that helps students compare study and career options. Students can add an optional profile, ask follow-up questions, and open the sources attached to a reply.
 
-## Setup
+## Run locally
 
-Python 3.11 or newer. Embeddings run locally in Ollama, so start it once with
-`ollama serve` and `ollama pull embeddinggemma:300m`. The chat and web search
-need API keys; fill them in `.env` using `.env.example` as the template.
+You need Python 3.11 or later, Ollama for the default local embeddings, and an OpenAI-compatible chat provider. Install Poppler's `pdftotext` for PDF ingestion.
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cp .env.example .env
-.venv/bin/python ingest.py
-```
+1. From the repository root, set up Python and create your local configuration:
 
-The last command builds `index/`, which is gitignored, so a fresh clone needs
-it once. `ingest.py --check` reports text extracted per source; `--library`
-adds the human-checked facts. Ingest fetches each listed page once, respects
-robots.txt, waits one second between requests and follows no links.
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
+   cp -n .env.example .env
+   ```
 
-## Run
+2. In `.env`, set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. Use the same model for `PLANNER_MODEL` or set it to a supported planner model. Set `SEARCH_API_KEY` to enable Serper web search. Clear the three `LLM_FALLBACK_*` settings if you are using one provider.
 
-```bash
-.venv/bin/uvicorn app.main:app --reload --port 8000
-```
+3. Start Ollama in a separate terminal with `ollama serve` if it is not already running. Set up the local index and start the portal:
 
-`python -m uvicorn app.main:app --reload` works too. Open http://localhost:8000.
+   ```bash
+   ollama pull embeddinggemma:300m
+   .venv/bin/python ingest.py
+   .venv/bin/python ingest.py --library
+   .venv/bin/uvicorn app.main:app --port 8000
+   ```
 
-## How a message flows
+4. Open [localhost:8000](http://localhost:8000). Ask a question such as “What should I compare when choosing between a diploma and Class 11 science?”
 
-A planner call reads the recent chat and profile, then the app queries the
-local ChromaDB index. A freshness gate decides whether to call live web search
-for current facts or weak local evidence. A second call writes the answer in
-plain text with `[n]` markers, which the UI turns into source cards. If the
-planner fails, the counselor answers without retrieved sources. Sources carry
-badges (official, library, API, other, community); community posts are opinion
-and never become facts.
+The two ingestion commands add listed documents and reviewed facts to `index/`. The app can start before indexing, but local evidence requires a populated index and a matching embedding model.
 
-## Layout
+## How a question becomes an answer
 
-- `app/` — FastAPI route, prompts, LLM clients, retrieval, source labeling, ChromaDB wrapper
-- `ingest.py` — fetch, clean, chunk, embed, store; run by hand
-- `config/` — human-maintained source list and verified facts
-- `static/` — plain HTML/CSS/JS, no build step
-- `tests/`, `eval/`, `evals/` — developer checks and evaluation harnesses
-- `docs/` — report outline and results
+![The browser sends a question and profile to FastAPI. A planner guides local retrieval and optional web search. The counselor writes the reply, and FastAPI aligns citations before returning it.](docs/chat-flow.svg)
 
-## Tests and evaluation
+The planner decides whether to retrieve evidence. The server can search the web when fresh or stronger evidence is needed. The reply links to selected sources. A matching citation number helps you find a source, but the passage still needs to support the claim.
 
-The test suite uses mocked providers, so it runs offline. The evaluation
-runners also work offline with `--no-live` where noted.
+The browser stores chat history and profile locally. The server sends conversation context to the configured chat provider and can send queries to the embedding and search services.
+
+## Checks and results
 
 ```bash
-.venv/bin/pytest -q                                     # 116 passed
-.venv/bin/python eval/run_eval.py retrieval
+# Run the suite without hosted chat or search credentials.
+LLM_API_KEY= LLM_FALLBACK_API_KEY= SEARCH_API_KEY= .venv/bin/python -m pytest -q
+
+# Evaluate local retrieval with Ollama and the index ready.
 .venv/bin/python eval/run_eval.py retrieval --no-live
-.venv/bin/python eval/run_eval.py answers --split dev
-.venv/bin/python eval/run_eval.py answers --split held_out
 ```
 
-`answers` writes `docs/answer_eval_<split>.md`. Question files and scores are
-human-maintained. Results and grading live in `docs/EVAL_RESULTS.md` and
-`eval/scoring_sheet.md`.
+Hosted safety tests skip without chat credentials. Some checks need the populated index. See [evaluation results](docs/EVAL_RESULTS.md) for measured outcomes and [coverage gaps](docs/coverage_matrix.md) for limits.
 
-## Limits
-
-Local demo only: no accounts, no deployment, no background jobs. At most 3 live
-searches and 6 sources per answer, 20 history messages, 2,000 characters per
-message, and a 5,000-chunk index budget. Job-outlook answers are dated outlooks
-with stated uncertainty, never promises. See `STATUS.md` for the current review
-state.
-
-## Known gaps
-
-- Thin Gujarat coverage
-- Held-out evaluation not run yet
-- 65 judge flags unreviewed
+[Source-card screenshot](docs/screenshots/ui-chat-sources.png) · [Project report outline](docs/REPORT_OUTLINE.md)

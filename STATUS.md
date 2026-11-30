@@ -6,9 +6,8 @@ in the browser.
 
 ## Run
 
-`.venv/bin/uvicorn app.main:app --reload --port 8000` (or `python -m uvicorn
-app.main:app --reload`). Run `.venv/bin/python ingest.py` once after `cp
-.env.example .env`. Ollama handles embeddings; keys in `.env`. No commit yet.
+Follow the [README](README.md) for local setup and the chat-flow diagram.
+README checks: 114 tests passed, two hosted tests skipped. Home and health responded.
 
 ## Verification
 
