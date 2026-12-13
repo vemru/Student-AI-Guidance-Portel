@@ -1,38 +1,40 @@
 # Status
 
-College capstone demo: an AI counselor for any level, field and country. Facts
-come from sources, not the model's memory. No accounts; chat and profile stay
-in the browser.
-
-## Run
-
-Follow the [README](README.md) for local setup and the chat-flow diagram.
-README checks: 114 tests passed, two hosted tests skipped. Home and health responded.
+Run `./config/start.py` in a terminal. Enter keys privately or press Enter to reuse them.
+Home and health returned 200. A local provider stub answered through `/api/chat`.
 
 ## Verification
 
-116 passed via `.venv/bin/pytest -q`. Regression 15/15 (`docs/regression_after.md`). Size: `app/` 1,321/1,500 lines, `ingest.py` 230, 414 chunks.
+Offline pytest with index: 134 passed, 2 hosted checks skipped. Without index: 132 passed, 4 skipped.
+Size: `app/` 1,339/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
+See the [updated report](docs/REPORT.md) for evidence and evaluation results.
 
-## Known gaps
+## Audit findings
 
-- Thin Gujarat coverage
-- Held-out evaluation not run yet
-- 65 judge flags unreviewed
+- Extra profile values over 200 characters are rejected. Accepted text is cleaned and capped at 60 characters.
+- Fixed saved chats carrying over unrelated profile fields.
+- Preserved dotted degree names like B.Com while filtering unverified short domains.
+- Ingestion skips hosts on robots.txt timeouts and server errors.
+- Planner profile updates apply even without breadth; “catch up” no longer sets UP state.
+- Re-ingesting a changed or shortened source deletes its stale chunks.
+- Index and live filters use `config/regions.yaml` to match EU sources to member countries.
+
+Other gaps include thin Gujarat coverage, 65 Decider flags and two failed checks. Held-out evaluation remains pending.
 
 ## Changes for review
 
 - Two-layer reply rules: uncited general guidance vs facts needing a region-correct `[n]` citation; missing facts stated once with the publisher to check.
-- Removed post-generation rewrites from `app/main.py`; only citation renumbering, tracking-link cleanup and source selection remain.
-- `OFFICIAL` now comes only from `config/official_publishers.yaml` (75 domains), never a `.gov`/`.ac` suffix.
+- Removed post-generation rewrites from `app/main.py`; citation renumbering, unverified bare-URL cleanup, tracking-link cleanup and source selection remain.
+- `OFFICIAL` now comes only from `config/official_publishers.yaml` (76 domains), never a `.gov`/`.ac` suffix.
 - PDF URLs extract with `pdftotext -layout` (NIOS prospectus 15 → 76 chunks); added route × level × region coverage matrix and offline coverage checker.
 
 ## Constraints
 
-Judge baseline blocked by quota (512 calls needed, 50 left); coverage 22/48
-cells meet target, 26 thin (20 Gujarat). Ten proposed sources await approval.
+The recorded classic judge preflight needed 512 requests with 50 left. Coverage
+is 22/48 cells at target, with 26 below target. Ten proposed sources await approval.
 
 ## Before final submission
 
 - [ ] Approve or reject sources in `docs/coverage_matrix.md`.
 - [ ] Review judge flags and run held-out evaluation when authorized.
-- [ ] Review uncommitted changes and `portal-terraform-aws/`; commit after approval.
+- [ ] Keep the separate Terraform project and local credentials out of the submission.

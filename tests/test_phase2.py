@@ -151,3 +151,45 @@ def test_unavailable_index_requests_live_search_on_each_call(monkeypatch):
     monkeypatch.setattr(store, "query_chunks", unavailable)
     for _ in range(2):
         assert retrieval.retrieve("study options", country="CA") == ([], True)
+
+
+@pytest.mark.parametrize("status,allowed", [(None, False), (503, False), (404, True), (200, False)])
+def test_robots_unavailable_or_disallowed(monkeypatch, status, allowed):
+    monkeypatch.setattr(ingest, "ROBOTS_CACHE", {})
+    response = Mock(status_code=status, text="User-agent: *\nDisallow: /guide")
+    get = Mock(return_value=response, side_effect=ingest.httpx.ReadTimeout("timeout") if status is None else None)
+    monkeypatch.setattr(ingest.httpx, "get", get)
+    assert ingest.is_allowed_by_robots("https://example.org/guide") is allowed
+
+
+def test_url_change_and_shorter_source_preserve_library_same_id(indexed_page):
+    ingest.ingest_library([{"id": "fixture", "text": "Verified library fact.",
+                            "url": "https://example.org/library-fixture", "title": "Library fixture"}])
+    ingest.index_source(indexed_page, "word " * 400, "Guide", "long-hash")
+    assert store.count_chunks() == 3
+    moved = {**indexed_page, "url": "https://example.org/guide-v2"}
+    ingest.index_source(moved, "Short replacement content", "Guide", "short-hash")
+
+    chunks = store.query_chunks([0.1] * 8)
+    assert sorted(chunk["id"] for chunk in chunks) == ["fixture_0", "lib_fixture"]
+    official = [chunk for chunk in chunks if chunk["metadata"]["source_type"] == "official"]
+    library = [chunk for chunk in chunks if chunk["metadata"]["source_type"] == "library"]
+    assert [(chunk["metadata"]["source_url"], chunk["metadata"]["content_hash"]) for chunk in official] \
+        == [("https://example.org/guide-v2", "short-hash")]
+    assert [(chunk["metadata"]["source_id"], chunk["metadata"]["source_url"]) for chunk in library] \
+        == [("fixture", "https://example.org/library-fixture")]
+
+
+def test_eu_source_retrieved_for_de_despite_three_other_hits(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "INDEX_DIR", str(tmp_path))
+    monkeypatch.setattr(store, "_client", None)
+    monkeypatch.setattr(store, "_collection", None)
+    monkeypatch.setattr(ingest.llm, "embed", lambda texts: [[0.1] * 8 for _ in texts])
+    for sid, country in [("eu-guide", "EU"), ("local1", "DE"), ("local2", "DE"),
+                         ("local3", "DE"), ("other", "CA")]:
+        ingest.index_source({"id": sid, "url": f"https://example.org/{sid}", "country": country},
+                            f"{country} study guidance content", sid, f"{sid}-hash")
+
+    chunks, _ = retrieval.retrieve("study guidance", country="DE", regional_only=True)
+
+    assert {chunk["metadata"]["source_id"] for chunk in chunks} == {"eu-guide", "local1", "local2", "local3"}

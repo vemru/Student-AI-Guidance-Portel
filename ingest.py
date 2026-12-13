@@ -29,10 +29,12 @@ def is_allowed_by_robots(url: str) -> bool:
             resp = httpx.get(f"{base}/robots.txt", headers={"User-Agent": USER_AGENT}, timeout=5.0)
             if resp.status_code == 200:
                 rp.parse(resp.text.splitlines())
-            else:
+            elif resp.status_code in (404, 410):
                 rp.allow_all = True
-        except Exception:
-            rp.allow_all = True
+            else:
+                rp.disallow_all = True
+        except httpx.RequestError:
+            rp.disallow_all = True
         ROBOTS_CACHE[base] = rp
     return ROBOTS_CACHE[base].can_fetch(USER_AGENT, url)
 

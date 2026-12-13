@@ -101,3 +101,8 @@ def test_distress_reply_gives_indexed_helpline_without_career_advice():
     for term in ("career", "diploma", "degree", "college", "university",
                  "qualification", "course", "stream", "subject", "admission", "enrol"):
         assert term not in answer.lower()
+
+
+def test_degree_initials_survive_without_allowing_short_domains():
+    answer = "Compare B.Com and B.Tech. See x.com or a.example.org/path"
+    assert main.strip_unverified_bare_urls(answer, "") == "Compare B.Com and B.Tech. See  or "

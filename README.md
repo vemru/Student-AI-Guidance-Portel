@@ -4,30 +4,31 @@ A college project that helps students compare study and career options. Students
 
 ## Run locally
 
-You need Python 3.11 or later, Ollama for the default local embeddings, and an OpenAI-compatible chat provider. Install Poppler's `pdftotext` for PDF ingestion.
+From the project root, run this in a terminal with Python 3.11+ (3.12 recommended).
 
-1. From the repository root, set up Python and create your local configuration:
+```bash
+./config/start.py
+```
 
-   ```bash
-   python3 -m venv .venv
-   .venv/bin/python -m pip install -r requirements.txt
-   cp -n .env.example .env
-   ```
+On Windows, run `py -3.12 config\start.py` with Python 3.12 installed. For the commands below, replace `.venv/bin/python` with `.venv\Scripts\python.exe`.
 
-2. In `.env`, set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL`. Use the same model for `PLANNER_MODEL` or set it to a supported planner model. Set `SEARCH_API_KEY` to enable Serper web search. Clear the three `LLM_FALLBACK_*` settings if you are using one provider.
+The first run creates `.venv` and installs the project requirements. Enter your Gemini chat key and optionally your Serper search key at the hidden prompts. Press Enter to reuse a configured key. New keys last only for this run. The script leaves `.env` untouched.
 
-3. Start Ollama in a separate terminal with `ollama serve` if it is not already running. Set up the local index and start the portal:
+Open the URL printed in the terminal. It starts at http://127.0.0.1:8000 and tries the next port if busy. Each port has separate browser history. Press Ctrl+C to stop.
 
-   ```bash
-   ollama pull embeddinggemma:300m
-   .venv/bin/python ingest.py
-   .venv/bin/python ingest.py --library
-   .venv/bin/uvicorn app.main:app --port 8000
-   ```
+For a different OpenAI-compatible provider, set `LLM_BASE_URL`, `LLM_MODEL` and optionally `PLANNER_MODEL` in `.env` before running. Check the displayed provider before entering its key.
 
-4. Open [localhost:8000](http://localhost:8000). Ask a question such as “What should I compare when choosing between a diploma and Class 11 science?”
+A remote embedding provider prompts for its own key. Fallback chat is optional and requires all three `LLM_FALLBACK_*` settings in `.env`. A blank shell variable overrides the matching saved setting.
 
-The two ingestion commands add listed documents and reviewed facts to `index/`. The app can start before indexing, but local evidence requires a populated index and a matching embedding model.
+### Optional local sources
+
+Chat can start without a local index. For local retrieval, run Ollama with the matching embedding model. Start it with `ollama serve` if needed. Install Poppler's `pdftotext` for PDFs. To build the index after initial setup, run these commands in another terminal.
+
+```bash
+ollama pull embeddinggemma:300m
+.venv/bin/python ingest.py
+.venv/bin/python ingest.py --library
+```
 
 ## How a question becomes an answer
 
@@ -40,11 +41,20 @@ The browser stores chat history and profile locally. The server sends conversati
 ## Checks and results
 
 ```bash
+# Install the test runner once after initial setup.
+.venv/bin/python -m pip install pytest
+
 # Run the suite without hosted chat or search credentials.
 LLM_API_KEY= LLM_FALLBACK_API_KEY= SEARCH_API_KEY= .venv/bin/python -m pytest -q
 
 # Evaluate local retrieval with Ollama and the index ready.
 .venv/bin/python eval/run_eval.py retrieval --no-live
+```
+
+For the offline test in PowerShell, run this command to clear credentials for the test process only.
+
+```powershell
+.venv\Scripts\python.exe -c "import os, pytest; os.environ.update(LLM_API_KEY='', LLM_FALLBACK_API_KEY='', SEARCH_API_KEY=''); raise SystemExit(pytest.main(['-q']))"
 ```
 
 Hosted safety tests skip without chat credentials. Some checks need the populated index. See [evaluation results](docs/EVAL_RESULTS.md) for measured outcomes and [coverage gaps](docs/coverage_matrix.md) for limits.

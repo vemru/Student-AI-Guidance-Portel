@@ -874,11 +874,9 @@ function openChat(id) {
   activateChat();
   setStatus("");
 
-  if (chat.profile) {
-    currentProfile.state = "";
-    currentProfile.country = "";
-    updateProfileUI(chat.profile, false);
-  }
+  for (const key of Object.keys(currentProfile)) delete currentProfile[key];
+  Object.assign(currentProfile, DEFAULT_PROFILE);
+  updateProfileUI(chat.profile || {}, false);
 
   // Load messages without animation (instant)
   if (Array.isArray(chat.messages)) {

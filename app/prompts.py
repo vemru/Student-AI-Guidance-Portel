@@ -86,7 +86,7 @@ STATE_PATTERNS = [
     (re.compile(r"\b(delhi)\b", re.I), "Delhi"),
     (re.compile(r"\b(karnataka|bangalore)\b", re.I), "Karnataka"),
     (re.compile(r"\b(tamil nadu|chennai)\b", re.I), "Tamil Nadu"),
-    (re.compile(r"\b(uttar pradesh|up)\b", re.I), "Uttar Pradesh"),
+    (re.compile(r"\b(uttar pradesh)\b|(?-i:\bUP\b)", re.I), "Uttar Pradesh"),
     (re.compile(r"\b(rajasthan)\b", re.I), "Rajasthan"),
     (re.compile(r"\b(madhya pradesh|mp)\b", re.I), "Madhya Pradesh"),
 ]

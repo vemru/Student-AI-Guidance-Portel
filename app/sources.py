@@ -1,7 +1,10 @@
 import os
 import re
 from datetime import date, datetime
+from pathlib import Path
 from urllib.parse import urlparse
+
+import yaml
 
 BLOCKED_DOMAINS = [d.strip().lower() for d in os.getenv("BLOCKED_DOMAINS", "reddit.com").split(",") if d.strip()]
 BLOCKED_URL_PARTS = [p.strip().lower() for p in os.getenv("BLOCKED_URL_PARTS", "appendix-1.pdf").split(",") if p.strip()]
@@ -10,13 +13,18 @@ COMMUNITY_PATTERNS = [r"reddit\.com", r"quora\.com", r"medium\.com", r"discord\.
 OFFICIAL_FILE = "config/official_publishers.yaml"
 _YAML_SOURCES: list[dict] | None = None
 _OFFICIAL: dict[str, dict] | None = None
+with (Path(__file__).resolve().parents[1] / "config/regions.yaml").open(encoding="utf-8") as regions:
+    REGION_MEMBERS = yaml.safe_load(regions)
+
+
+def parent_regions(country):
+    return [region for region, members in REGION_MEMBERS.items() if country in members]
 
 
 def _get_yaml_sources() -> list[dict]:
     global _YAML_SOURCES
     if _YAML_SOURCES is None:
         try:
-            import yaml
             with open("config/sources.yaml", encoding="utf-8") as f:
                 _YAML_SOURCES = [row for row in (yaml.safe_load(f) or [])
                                  if isinstance(row, dict) and row.get("url")]
@@ -29,7 +37,6 @@ def _get_official() -> dict[str, dict]:
     global _OFFICIAL
     if _OFFICIAL is None:
         try:
-            import yaml
             with open(OFFICIAL_FILE, encoding="utf-8") as f:
                 rows = yaml.safe_load(f) or {}
             _OFFICIAL = {str(domain).lower().strip(): row for domain, row in rows.items()
@@ -103,7 +110,8 @@ def matches_region(country, url, title="", metadata_region=None):
     if region == "GLOBAL":
         return True
     return bool(country) and region is not None and (
-        region == country or region.startswith(f"{country}-"))
+        region == country or region.startswith(f"{country}-")
+        or region in parent_regions(country))
 
 
 def is_blocked(url: str) -> bool:
