@@ -19,7 +19,10 @@ _BARE_URL_RE = re.compile(r"(?<![\w/@])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*)?", 
 def strip_unverified_bare_urls(answer: str, context_text: str) -> str:
     """Drop a bare URL when no retrieved passage contains that exact address."""
     def _keep(match):
-        return match.group(0) if match.group(0) in context_text else ""
+        token = match.group(0)
+        if re.fullmatch(r"[A-Z]\.[A-Z][a-z]+", token):
+            return token
+        return token if token in context_text else ""
     return _BARE_URL_RE.sub(_keep, answer)
 
 

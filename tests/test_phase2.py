@@ -151,3 +151,12 @@ def test_unavailable_index_requests_live_search_on_each_call(monkeypatch):
     monkeypatch.setattr(store, "query_chunks", unavailable)
     for _ in range(2):
         assert retrieval.retrieve("study options", country="CA") == ([], True)
+
+
+@pytest.mark.parametrize("status,allowed", [(None, False), (503, False), (404, True), (200, False)])
+def test_robots_unavailable_or_disallowed(monkeypatch, status, allowed):
+    monkeypatch.setattr(ingest, "ROBOTS_CACHE", {})
+    response = Mock(status_code=status, text="User-agent: *\nDisallow: /guide")
+    get = Mock(return_value=response, side_effect=ingest.httpx.ReadTimeout("timeout") if status is None else None)
+    monkeypatch.setattr(ingest.httpx, "get", get)
+    assert ingest.is_allowed_by_robots("https://example.org/guide") is allowed
