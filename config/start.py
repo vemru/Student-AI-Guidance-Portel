@@ -48,6 +48,16 @@ def prompt_key(name, label, required=False):
     os.environ[name] = key
 
 
+def provider_host(name):
+    try:
+        url = urlsplit(os.environ[name])
+        if url.scheme in ("http", "https") and url.hostname and url.port != 0:
+            return url.hostname
+    except ValueError:
+        pass
+    raise SystemExit(f"Check {name} in .env.")
+
+
 def configure():
     from dotenv import dotenv_values, load_dotenv
 
@@ -55,21 +65,21 @@ def configure():
     defaults = dotenv_values(ROOT / ".env.example")
     for name in ("LLM_BASE_URL", "LLM_MODEL", "EMBED_BASE_URL", "EMBED_MODEL"):
         if not os.getenv(name):
+            if not defaults.get(name):
+                raise SystemExit(f"Restore .env.example or set {name} in .env.")
             os.environ[name] = defaults[name]
-    chat = urlsplit(os.environ["LLM_BASE_URL"])
+    chat = provider_host("LLM_BASE_URL")
+    embed = provider_host("EMBED_BASE_URL")
     local = {"localhost", "127.0.0.1", "::1"}
-    if not chat.hostname or chat.scheme not in ("http", "https"):
-        raise SystemExit("Check LLM_BASE_URL in .env.")
-    print(f"Chat provider: {chat.hostname}  Model: {os.environ['LLM_MODEL']}", flush=True)
-    prompt_key("LLM_API_KEY", "Chat", required=chat.hostname not in local)
+    print(f"Chat provider: {chat}  Model: {os.environ['LLM_MODEL']}", flush=True)
+    prompt_key("LLM_API_KEY", "Chat", required=chat not in local)
     prompt_key("SEARCH_API_KEY", "Serper")
     if os.getenv("LLM_FALLBACK_API_KEY", "").startswith("your_"):
         os.environ["LLM_FALLBACK_API_KEY"] = ""
-    embed = urlsplit(os.environ["EMBED_BASE_URL"])
-    if embed.hostname not in local:
-        prompt_key("EMBED_API_KEY", f"Embeddings ({embed.hostname})", required=True)
+    if embed not in local:
+        prompt_key("EMBED_API_KEY", f"Embeddings ({embed})", required=True)
     elif not os.getenv("EMBED_API_KEY"):
-        os.environ["EMBED_API_KEY"] = defaults["EMBED_API_KEY"]
+        os.environ["EMBED_API_KEY"] = defaults.get("EMBED_API_KEY") or "ollama"
     if not os.getenv("SEARCH_API_KEY"):
         print("Live search is off.")
 
@@ -92,8 +102,9 @@ def main():
                 continue
         else:
             raise SystemExit("No free local port from 8000 to 8009.")
-    print(f"Open http://127.0.0.1:{port}/ once startup completes. Ctrl+C to stop.", flush=True)
-    uvicorn.run("app.main:app", host="127.0.0.1", port=port)
+        print(f"Open http://127.0.0.1:{port}/ once startup completes. Ctrl+C to stop.", flush=True)
+        server = uvicorn.Server(uvicorn.Config("app.main:app", host="127.0.0.1", port=port))
+        server.run(sockets=[sock])
 
 
 if __name__ == "__main__":

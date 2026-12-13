@@ -40,3 +40,28 @@ def test_example_key_cannot_start_hosted_chat(setup_dir, monkeypatch):
     monkeypatch.setattr(start.sys.stdin, "isatty", lambda: False)
     with pytest.raises(SystemExit, match="Missing LLM_API_KEY"):
         start.configure()
+
+
+def test_missing_defaults_show_setup_hint(setup_dir):
+    (setup_dir / ".env.example").unlink()
+    with pytest.raises(SystemExit, match=r"\.env\.example"):
+        start.configure()
+
+
+@pytest.mark.parametrize("name,url", [
+    ("EMBED_BASE_URL", "notaurl"),
+    ("LLM_BASE_URL", "https://localhost:bad/v1"),
+])
+def test_invalid_provider_stops_before_key_prompt(setup_dir, name, url):
+    os.environ[name] = url
+    with patch("getpass.getpass") as prompt, pytest.raises(SystemExit, match=name):
+        start.configure()
+    prompt.assert_not_called()
+
+
+def test_hosted_embeddings_use_separate_key(setup_dir):
+    os.environ["EMBED_BASE_URL"] = "https://example.org/v1"
+    with patch("getpass.getpass", side_effect=["chat-test", "", "embed-test"]):
+        start.configure()
+    assert os.environ["EMBED_API_KEY"] == "embed-test"
+    assert not os.environ["SEARCH_API_KEY"]

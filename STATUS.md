@@ -5,7 +5,7 @@ Home and health returned 200. A local provider stub answered through `/api/chat`
 
 ## Verification
 
-Offline pytest with index: 122 passed, 2 hosted checks skipped. Earlier run without index: 112 passed, 4 skipped.
+Offline pytest with index: 126 passed, 2 hosted checks skipped. Without index: 124 passed, 4 skipped.
 Size: `app/` 1,335/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
 See the [updated report](docs/REPORT.md) for evidence and evaluation results.
 
