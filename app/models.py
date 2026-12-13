@@ -20,6 +20,7 @@ Short = Annotated[Optional[str], Field(max_length=200)]
 
 class StudentProfile(BaseModel):
     model_config = ConfigDict(extra="allow")
+    __pydantic_extra__: dict[str, Short]
 
     level: str = ""
     stream: str = ""
@@ -31,12 +32,10 @@ class StudentProfile(BaseModel):
     language: str = ""
 
     def sanitize(self) -> "StudentProfile":
-        for field in ("level", "stream", "semester_or_year", "state", "category", "goal", "language"):
-            val = getattr(self, field, "") or ""
-            setattr(self, field, _clean_profile_str(val))
-        for field, val in list(self.__dict__.items()):
-            if isinstance(val, str) and field not in ("level", "stream", "semester_or_year", "state", "category", "goal", "language"):
-                setattr(self, field, _clean_profile_str(val))
+        for values in (self.__dict__, self.model_extra or {}):
+            for field, value in values.items():
+                if isinstance(value, str):
+                    values[field] = _clean_profile_str(value)
         return self
 
     @model_validator(mode="after")

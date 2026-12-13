@@ -69,24 +69,18 @@ def chat(req: ChatRequest):
 
     profile_update = {k: v.strip()[:200] for k, v in planner_result.get("profile_update", {}).items()
                       if k in Profile.model_fields and isinstance(v, str) and v.strip()}
-    updated_profile = {**current_profile, **profile_update}
-    breadth = planner_result.get("question_breadth")
     skip_retrieval = planner_result.get("skip_retrieval")
-    if breadth or skip_retrieval:
-        if profile_update.get("field"):
-            updated_profile["stream"] = profile_update["field"]
-        panel = dict(updated_profile)
-        panel.pop("field", None)
-        merged_profile = StudentProfile(**panel)
-        auto_updated_fields = [k for k in panel if current_profile.get(k) != panel[k]]
-    else:
-        merged_profile, auto_updated_fields = extract_profile_updates(user_msg, req.profile)
-        for field in ("state", "country"):
-            if field in profile_update and getattr(merged_profile, field) != profile_update[field]:
-                setattr(merged_profile, field, profile_update[field])
-                if field not in auto_updated_fields:
-                    auto_updated_fields.append(field)
-        merged_profile.sanitize()
+    panel = current_profile.copy()
+    if not planner_result.get("question_breadth") and not skip_retrieval:
+        detected, fields = extract_profile_updates(user_msg, req.profile)
+        panel.update({key: getattr(detected, key) for key in fields})
+    panel.update(profile_update)
+    field = panel.pop("field", None)
+    if field and ("field" in profile_update or not panel.get("stream")):
+        panel["stream"] = field
+    merged_profile = StudentProfile(**panel)
+    updated_profile = merged_profile.model_dump()
+    auto_updated_fields = [k for k, v in updated_profile.items() if current_profile.get(k) != v]
 
     queries = planner_result.get("queries", [])
     search_query = (planner_result.get("search_query") or

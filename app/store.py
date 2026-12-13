@@ -36,11 +36,14 @@ def replace_chunks(ids, docs, embeddings, metadatas, *, url=None):
         raise ValueError("Index replacement requires one embedding per unique chunk")
     where = _page_filter(url) if url is not None else {"source_type": "library"}
     collection = get_collection()
-    current = collection.get(where=where, include=[])
-    if collection.count() - len(current["ids"]) + len(ids) > MAX_CHUNKS:
+    stale_ids = set(collection.get(where=where, include=[])["ids"])
+    if url is not None and metadatas and metadatas[0].get("source_id"):
+        same_source = {"$and": [{"source_type": "official"}, {"source_id": metadatas[0]["source_id"]}]}
+        stale_ids.update(collection.get(where=same_source, include=[])["ids"])
+    if collection.count() - len(stale_ids) + len(ids) > MAX_CHUNKS:
         raise ValueError(f"Replacement would exceed the {MAX_CHUNKS}-chunk index limit")
     upsert_chunks(ids, docs, embeddings, metadatas)
-    obsolete = sorted(set(current["ids"]) - set(ids))
+    obsolete = sorted(stale_ids - set(ids))
     if obsolete:
         collection.delete(ids=obsolete)
 

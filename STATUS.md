@@ -5,19 +5,19 @@ Home and health returned 200. A local provider stub answered through `/api/chat`
 
 ## Verification
 
-Offline pytest with index: 126 passed, 2 hosted checks skipped. Without index: 124 passed, 4 skipped.
-Size: `app/` 1,335/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
+Offline pytest with index: 134 passed, 2 hosted checks skipped. Without index: 132 passed, 4 skipped.
+Size: `app/` 1,339/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
 See the [updated report](docs/REPORT.md) for evidence and evaluation results.
 
 ## Audit findings
 
-- The API accepts a 5,000-character budget and passes it to the counselor despite the 200-character limit (app/models.py:63).
+- Extra profile values over 200 characters are rejected. Accepted text is cleaned and capped at 60 characters.
 - Fixed saved chats carrying over unrelated profile fields.
 - Preserved dotted degree names like B.Com while filtering unverified short domains.
 - Ingestion skips hosts on robots.txt timeouts and server errors.
-- When the planner omits breadth, the panel loses level updates and “catch up” can set a false state (app/main.py:79).
-- Changing a source URL and shortening its content leaves old chunks available for citation (app/store.py:38).
-- A DE destination excludes all three EU-tagged sources (app/sources.py:101).
+- Planner profile updates apply even without breadth; “catch up” no longer sets UP state.
+- Re-ingesting a changed or shortened source deletes its stale chunks.
+- Index and live filters use `config/regions.yaml` to match EU sources to member countries.
 
 Other gaps include thin Gujarat coverage, 65 Decider flags and two failed checks. Held-out evaluation remains pending.
 

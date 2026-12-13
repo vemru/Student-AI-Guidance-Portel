@@ -9,7 +9,7 @@ from chromadb.errors import ChromaError
 from openai import OpenAIError
 import app.llm as llm
 import app.store as store
-from app.sources import matches_region, source_region
+from app.sources import matches_region, parent_regions, source_region
 
 
 def build_contextual_query(query: str, profile: Any = None) -> str:
@@ -142,7 +142,7 @@ def retrieve(query: str, country: str | None = None, topic: str | None = None,
         return [], True
     where_filter = None
     if country and country.lower() != "global":
-        where_filter = {"country": {"$in": [country, country.upper(), "global"]}}
+        where_filter = {"country": {"$in": [country, country.upper(), "global", *parent_regions(country.upper())]}}
     raw_chunks = []
     retrieval_failed = False
     try:
