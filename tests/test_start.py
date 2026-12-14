@@ -65,3 +65,32 @@ def test_hosted_embeddings_use_separate_key(setup_dir):
         start.configure()
     assert os.environ["EMBED_API_KEY"] == "embed-test"
     assert not os.environ["SEARCH_API_KEY"]
+
+
+def test_windows_setup_with_spaces(tmp_path, monkeypatch):
+    venv = tmp_path / "Student Portal" / ".venv"
+    python = venv / "Scripts" / "python.exe"
+    monkeypatch.setattr(start, "VENV", venv)
+    monkeypatch.setattr(start, "PYTHON", python)
+
+    def create_venv(command, check):
+        assert command == [start.sys.executable, "-m", "venv", venv]
+        assert check
+        python.parent.mkdir(parents=True)
+        python.touch()
+
+    with patch.object(start, "os") as system, patch("subprocess.run", create_venv):
+        system.name = "nt"
+        with patch("subprocess.call", return_value=1) as launch, pytest.raises(SystemExit) as result:
+            start.setup_python()
+    launch.assert_called_once_with([str(python), "-X", "utf8", start.__file__])
+    assert result.value.code == 1
+
+
+def test_missing_requirements_install_in_project_venv(monkeypatch):
+    monkeypatch.setattr(start.sys, "prefix", str(start.VENV))
+    with patch("importlib.util.find_spec", return_value=None), patch("subprocess.run") as install:
+        start.setup_python()
+    install.assert_called_once_with(
+        [start.sys.executable, "-m", "pip", "install", "-r", "requirements.txt"], check=True
+    )

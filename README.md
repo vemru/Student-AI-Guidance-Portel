@@ -4,15 +4,15 @@ A college project that helps students compare study and career options. Students
 
 ## Run locally
 
-From the project root, run this in a terminal with Python 3.11+ (3.12 recommended).
+**Windows** — Install 64-bit Python 3.12 with the Python launcher or add Python to PATH. Extract the project and double-click `config\start.cmd`. Use a fresh copy without another laptop's `.venv`. For the commands below, replace `.venv/bin/python` with `.venv\Scripts\python.exe`.
+
+**Linux** — From the project root, run this in a terminal with Python 3.11+ (3.12 recommended).
 
 ```bash
 ./config/start.py
 ```
 
-On Windows, run `py -3.12 config\start.py` with Python 3.12 installed. For the commands below, replace `.venv/bin/python` with `.venv\Scripts\python.exe`.
-
-The first run creates `.venv` and installs the project requirements. Enter your Gemini chat key and optionally your Serper search key at the hidden prompts. Press Enter to reuse a configured key. New keys last only for this run. The script leaves `.env` untouched.
+On both systems, the first run creates `.venv` and downloads the project requirements over the internet. Enter your Gemini chat key and optionally your Serper search key at the hidden prompts. Press Enter to reuse a configured key. New keys last only for this run. The script leaves `.env` untouched.
 
 Open the URL printed in the terminal. It starts at http://127.0.0.1:8000 and tries the next port if busy. Each port has separate browser history. Press Ctrl+C to stop.
 

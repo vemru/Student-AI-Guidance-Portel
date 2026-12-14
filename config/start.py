@@ -20,17 +20,21 @@ PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 def setup_python():
     if Path(sys.prefix) != VENV:
         if not VENV.exists():
-            python = shutil.which("python3.12") or sys.executable
-            print("Creating .venv…", flush=True)
+            python = sys.executable if os.name == "nt" else shutil.which("python3.12") or sys.executable
+            print("Creating .venv...", flush=True)
             subprocess.run([python, "-m", "venv", VENV], check=True)
         if not PYTHON.is_file():
             raise SystemExit("Incomplete .venv. Move it aside and run this script again.")
-        os.execv(PYTHON, [str(PYTHON), str(Path(__file__).resolve())])
+        script = str(Path(__file__).resolve())
+        if os.name == "nt":
+            # Keep the terminal open and let subprocess quote Windows paths.
+            raise SystemExit(subprocess.call([str(PYTHON), "-X", "utf8", script]))
+        os.execv(PYTHON, [str(PYTHON), script])
     if sys.version_info < (3, 11):
         raise SystemExit("Use Python 3.11 or newer for .venv.")
     modules = ("fastapi", "uvicorn", "openai", "chromadb", "trafilatura", "yaml", "httpx", "dotenv")
     if any(importlib.util.find_spec(name) is None for name in modules):
-        print("Installing project requirements…", flush=True)
+        print("Installing project requirements...", flush=True)
         subprocess.run([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"], check=True)
 
 
