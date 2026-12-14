@@ -1,12 +1,12 @@
 # Status
 
-Run `./config/start.py` in a terminal. Enter keys privately or press Enter to reuse them.
-Home and health returned 200. A local provider stub answered through `/api/chat`.
+Double-click `config\start.cmd` on Windows or run `./config/start.py` on Linux. Use Python 3.12.
+Clean Linux setup served home and health (200). Windows x64 packages resolved, native launch untested.
 
 ## Verification
 
-Offline pytest with index: 134 passed, 2 hosted checks skipped. Without index: 132 passed, 4 skipped.
-Size: `app/` 1,339/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
+Offline pytest with index: 136 passed, 2 hosted checks skipped.
+Size: `app/` 1,379/1,500 lines, `ingest.py` 232 lines, 417 local index chunks.
 See the [updated report](docs/REPORT.md) for evidence and evaluation results.
 
 ## Audit findings
