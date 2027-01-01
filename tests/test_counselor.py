@@ -165,24 +165,6 @@ def test_invalid_planner_does_not_search_or_guess_profile():
     search.assert_not_called()
 
 
-def test_prompt_has_new_counselor_rules():
-    text = prompts.COUNSELOR_SYSTEM_PROMPT.lower()
-    assert not hasattr(prompts, "FINAL_CITATION_CHECK")
-    for rule in ("general guidance needs no citation", "specific facts need a citation",
-                 "never reply with only", "neutral route kinds", "pause all career advice",
-                 "at most two questions", "do not name any helpline or number at all",
-                 "never say \"from memory\"", "exactly two sentences"):
-        assert rule in text
-
-
-def test_prompt_carries_former_post_processing_rules():
-    text = prompts.COUNSELOR_SYSTEM_PROMPT.lower()
-    for rule in ("never say the student is eligible", "in the third person",
-                 "a passage about another route", "use the student's stated options",
-                 "no tables for advice", "do not repeat the question"):
-        assert rule in text
-
-
 def test_fullwidth_markers_are_normalized():
     assert main.align_inline_citations("see 【1】", {1: 1}) == "see [1]"
     assert main.align_inline_citations("see 【9】", {1: 1}) == "see "

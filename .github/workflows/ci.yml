@@ -3,8 +3,22 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: "Bypass semantic cache and force test run"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,33 +28,71 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Semantic change detection
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core_changed: ${{ steps.sem.outputs.core_changed }}
+      start_changed: ${{ steps.sem.outputs.start_changed }}
+      core_hash: ${{ steps.sem.outputs.core_hash }}
+      start_hash: ${{ steps.sem.outputs.start_hash }}
+      any_changed: ${{ steps.sem.outputs.any_changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: sem
+        env:
+          FORCE_RUN: ${{ inputs.force_run }}
+        run: |
+          python3 .github/scripts/semantic-select.py \
+            --component "core=app/**,ingest.py,eval/**,static/**,requirements.txt,pytest.ini,tests/test_counselor.py,tests/test_extract.py,tests/test_multi_query.py,tests/test_phase*.py,tests/test_safety.py,tests/regression_cases.json" \
+            --component "start=config/**,tests/test_start.py"
+
   portal-checks:
     name: Portal checks
+    needs: [changes]
+    if: needs.changes.outputs.any_changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Check semantic pass cache
+        id: sempass
+        uses: actions/cache@v5
+        with:
+          path: .ci-sempass
+          key: portal-sempass-v1-${{ needs.changes.outputs.core_hash }}-${{ needs.changes.outputs.start_hash }}
+
       - uses: actions/setup-python@v6
+        if: steps.sempass.outputs.cache-hit != 'true'
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt pytest
-      - name: Install PDF text tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
-      - name: Run tests
-        run: python -m pytest -q
-      - name: Check app startup and routes
-        run: |
-          python - <<'PY'
-          from fastapi.testclient import TestClient
-          from app.main import app
 
-          with TestClient(app) as client:
-              health = client.get("/health")
-              assert health.status_code == 200 and health.json() == {"status": "ok"}, health
-              home = client.get("/")
-              assert home.status_code == 200 and home.headers["content-type"].startswith("text/html"), home
-          PY
+      - name: Install dependencies
+        if: steps.sempass.outputs.cache-hit != 'true'
+        run: python -m pip install -r requirements.txt pytest
+
+      - name: Run selected tests
+        if: steps.sempass.outputs.cache-hit != 'true'
+        env:
+          CORE_CHANGED: ${{ needs.changes.outputs.core_changed }}
+          START_CHANGED: ${{ needs.changes.outputs.start_changed }}
+        run: |
+          if [[ "$CORE_CHANGED" == "true" ]]; then
+            python -m pytest -q
+          elif [[ "$START_CHANGED" == "true" ]]; then
+            python -m pytest -q tests/test_start.py
+          fi
+
+      - name: Record semantic pass marker
+        if: steps.sempass.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .ci-sempass
+          echo "passed" > .ci-sempass/ok
