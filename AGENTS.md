@@ -68,6 +68,9 @@ ChromaDB (embedded, local folder) as the only database, `trafilatura` for HTMLâ†
 - Tests are your private checking tool. They live in `tests/`, outside the app, and the app never imports them. They stay in the repo during development so a teammate can run them; the human decides what to keep at submission.
 - No test-only code inside `app/` or `ingest.py` (no flags, fake modes or mock classes).
 - Keep them few and quick. Mock `llm.py` and `search.py` from inside the test files.
+- **Do not add useless tests.** Never add tautological tests, mock-echo tests, duplicate permutations, or brittle prompt-prose substring greps. Add a test only for a real bug regression, safety/citation invariant, or nontrivial branching logic not already covered.
+- **Fix or delete flaky tests immediately.** No real `sleep()`, no live network/LLM calls in unit tests; put slow integration checks in `.github/workflows/outer-loop.yml`.
+- **Respect semantic CI selection.** Comment-only, whitespace-only, and docs-only edits must not trigger fresh test runs.
 
 ## 4b. What is the human's work (never write these yourself)
 
